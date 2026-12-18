@@ -1,0 +1,101 @@
+# TaskMind（Rust 重写版）
+
+TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind`（Electron），作为行为参照与数据兼容基线。
+
+## 阶段进度
+
+### M0（工具链与交互技术验证）— 已通过（2026-12-17）
+
+- [x] Rust 1.100.1 + MSVC Build Tools 2022，默认工具链 `stable-x86_64-pc-windows-msvc`
+- [x] 中文 IME 输入（人工实测通过）
+- [x] 剪贴板图片 Ctrl+V（`Event::PasteImage`）
+- [x] 透明置顶浮球（M0 验证版；M4 后已按原版补齐，见下）
+- [x] 托盘图标与菜单（打开主界面 / 浮球开关 / 通知 / 退出；关闭主窗口隐藏到托盘）
+- [x] Windows 通知（`tauri-winrt-notification`，点击唤起主窗口）
+
+### M1（core crate 领域规则 / SQLite / 服务）— 已完成
+
+- `cargo test -p taskmind-core`：`rules` 45 项、`services` 66 项全部通过。
+- 数据目录沿用 `%APPDATA%\TaskMind`（可用 `TASKMIND_DATA_DIR` 覆盖做隔离测试）。
+
+### M2（主界面 MVP）— 已实现并完成自动化交互自测（2026-12-18）
+
+- 五视图（今日待办 / 未完成 / 进行中 / 已完成 / 挂起）与侧栏计数
+- 任务卡片：状态操作（开始 / 挂起 / 恢复 / 完成 / 还原）、多选批量操作、删除撤销
+- 任务详情侧栏：字段、清单增删勾选、活动记录、编辑 / 删除
+- 添加 / 编辑任务：标题、内容、客户、项目、截止日期/时间、重复、备注
+- 项目列表与筛选（新建 / 编辑 / 置顶 / 归档 / 删除撤销、未关联项目）
+- 全局搜索（Ctrl+K）、快捷键 Ctrl+N 新建、Esc 关闭浮层
+- 浮球 Top 3 接入真实任务数据，点击可打开对应任务详情
+
+### M3（截图与 AI 识别）— 已实现并完成自测（2026-12-18）
+
+- 截图输入：Ctrl+V 剪贴板位图（`Event::PasteImage`）、拖拽文件（`dropped_files`）、原生文件选择器（`rfd`，PNG/JPEG/WebP）
+- 图片校验与处理：单张 ≤20MB、每任务/对话框 ≤12 张；>3MB 自动按最长边 1920 压缩为 JPEG（q86，仍过大降 q78）；后台线程读取/编码避免卡 UI；预览纹理
+- 截图落库：复用 core `MediaService` 保存原图与 ≤480 宽缩略图；添加任务时随任务保存；详情页追加/删除（二次确认并清理磁盘文件）
+- 缩略图网格与灯箱：2 列 4:3 缩略图；全屏灯箱缩放 100%–300%（±50%、重置）、上一张/下一张、方向键切换、Esc/背景关闭、原图失败回退缩略图
+- 添加任务 AI：多图/多任务提取（后台线程调用 core `ai_service::extract_tasks`）；单任务结果按 `ai_draft` 保留手改字段并支持「覆盖手改字段」；多任务生成可编辑/可移除草稿并批量创建（共享截图）；450ms 防抖重识别、generation 丢弃过期结果
+- 失败与无 Key：错误横幅 + 重试；无 Key 提示并正常手动建档；AI 失败仍可手动保存（截图照常入库）
+- 无头 UI 测试层（`egui_kittest 0.38.1`，不开窗口、不占用真实鼠标键盘）：覆盖粘贴图片→添加任务→落库、任务状态流转与侧栏导航、详情粘贴/缩略图/灯箱缩放切图/删除截图；另有 AI 草稿合并/覆盖、多任务草稿共享截图、错误态、图片数量与字段校验单测
+- 自测记录（2026-12-18）：隔离数据目录实测粘贴、文件选择、大图压缩（8.4MB PNG → 1920×1344 JPEG 3.1MB）、缩略图/灯箱/删除、真实 Key 单任务与多图多任务草稿保存、手改字段保留/覆盖、无效 Key 报错重试与手动兜底；`cargo test -p taskmind-app` 10 项、`taskmind-core` 45+66 项全部通过，`cargo check --workspace` 0 warning
+
+### M4（周边能力）— 已实现并通过无头测试（2026-12-18）
+
+- 任务周边：清单项编辑/上移下移、稍后提醒（10 分钟/1 小时/明天 09:00/清除）、批量移动到项目、重复任务完成自动生成下一期、添加任务项目智能建议（350ms 防抖，客户/标题/内容/备注匹配）
+- 周总结：周视图上一周/下一周/回到本周、自定义日期范围、纯文本/Markdown、分组小结可编辑（覆盖持久化到当前会话）、复制与保存文件
+- CSV 导出：任务/项目双页、字段勾选、全部/当前视图/当前项目范围、rfd 保存
+- 设置弹窗：AI Key 加密保存/清除、模型配置、测试连接（后台线程）、提醒设置与发送测试通知、主题（跟随系统/浅色/深色动态调色板）、浮球显示与重置位置、开机自启（HKCU Run + `--hidden`）、备份设置/立即备份/打开目录/导出/导入暂存、更新检查/打开发布页（不静默安装）、关于（浮球大小滑杆与导入二次确认见下节补齐）
+- 首次引导：欢迎页、功能卡片、可选 AI Key、开机自启、稍后配置/保存并开始
+- 运行时：提醒引擎 30 秒轮询 + 系统通知（点击唤起任务/主窗口，含迟到 30 分钟仍提醒的 P1 修复）、每日自动备份、启动时应用 pending import、`--hidden` 隐藏启动、单实例互斥并唤起已有主窗口、窗口尺寸/位置恢复与 1 秒节流保存、托盘菜单与旧版对齐（打开/添加/设置/浮球/开机自启/退出）
+- 无头测试：M4 阶段 `cargo test -p taskmind-app` 19 项通过（含首次引导、设置保存/主题切换/备份、周总结切换、CSV、稍后提醒、清单编辑/排序、批量移动、项目建议、启动导入、M3 回归）；当前总数见下节
+- 真实桌面边界（系统托盘/浮球窗口/Toast/原生文件对话框/注册表）仍建议按验收清单人工抽验一次
+
+### 浮球与导入确认对齐原版 — 已实现并通过自动化验证（2026-12-18）
+
+- 桌面浮球（`crates/app/src/ball.rs`）：独立透明置顶 viewport；默认 88px；悬停 280ms 展开 / 离开 260ms 收起、点击切换；4px 拖动阈值、15s 安全结束；松手贴边吸附缩小（0.62，最小 44，四边）并恢复大小/居中；多显示器 work area 夹取与越界回夹；位置/大小/停靠持久化（`settings.json` ball 字段沿用旧版）；Win32 原生右键菜单（打开主界面 / 添加任务 / 设置 / 隐藏浮球 / 退出 TaskMind）；Top 3 面板文案、空态、状态点、截止标签与色阶、铃铛/对勾、数量角标、外链按钮与脉冲点按旧版 `BallApp.tsx` 对齐
+- 设置页「外观与启动」新增浮球大小卡片：当前 px 文案、渐变预览、56–120px 步进 8 滑杆，保存后写入 `ball.size` 并即时重算窗口位置/贴边尺寸
+- 备份导入：选 zip → 校验暂存（失败直接报错并清理）→ 二次确认弹窗（取消 / 确认导入）→ 确认后才写 `pending-import.json` 并提示退出重启生效；取消、Esc、写入失败均清理暂存目录
+- 渲染后端：eframe 改用 glow/OpenGL（关闭默认 wgpu）：Windows 上 wgpu 的 HWND surface 为 Opaque，透明浮球会显示白底；glow + root `with_transparent(true)` 实测透明正常
+- 前台实机测试（2026-12-18，隔离数据目录 + 真实鼠标键盘）：引导完成、添加带今日截止任务、浮球对勾/铃铛与数量角标、悬停展开 Top 面板、离开收起、点击切换、右键原生菜单（设置/添加任务/隐藏浮球/退出）、拖动贴左吸附 55px 与拖离恢复 88px、点击面板任务行打开详情、设置页滑杆改 104px 保存并重算窗口、重置位置、导入备份取消/非法 zip 清理/确认写 pending-import 并重启恢复（生成 pre-import 回滚备份）、隐藏浮球后从设置重新显示；实测同时修复：边框 1px 顶线残影、点击切换被悬停重展开覆盖、快速拖动按下点滞后（改用 `press_origin`）、主窗口重复启动尺寸增长（保存 `inner_rect` 尺寸，重启保持 1216×839 不变）
+- 测试：`cargo test -p taskmind-app` 40 项通过（浮球几何/停靠/悬停计时/拖动（含按下点滞后）/重置/设置同步/菜单映射单测 18 项；无头 UI 覆盖浮球大小滑杆持久化与导入确认取消/确认/Esc/非法 zip 3 项）；`cargo test -p taskmind-core` 45+66 项通过；`cargo check --workspace` 0 warning
+
+### UI 原版复刻（2026-12-18）
+
+- 新增 `crates/app/src/ui_kit.rs`：按旧版 Tailwind 设计令牌复刻视觉基元（lucide 风格矢量图标 34 个、primary/secondary/ghost/soft/danger 按钮、圆角胶囊与计数徽标、软/强阴影、虚线圆角框、文本截断与换行布局）；`theme.rs` 补齐 `border_strong`、`primary_hover`、`primary_fg`、`warning` 等变量并统一控件圆角/描边/字体
+- 字体改用系统 Microsoft YaHei UI 常规 + 粗体（`msyh.ttc` / `msyhbd.ttc`），新增 `bold` 字体族用于原版 `font-semibold/font-medium` 文案
+- 主界面：248px 侧栏（品牌图标+副标题、视图导航图标/计数胶囊/选中投影、项目分组/新建虚线按钮/置顶/编辑/未关联/已归档搜索、AI 提示卡、设置与版本）；头部（22px 标题+计数胶囊+筛选/AI 徽标+图标按钮+主操作）；AI 未配置横幅；1024px 居中主内容；多选工具栏与批量操作条；任务卡片（圆角 16、悬浮阴影上移、左侧状态色条、项目/客户胶囊、状态/截止/截图/清单徽标、状态操作按钮）；视图虚线空态与图标块
+- 详情抽屉：全屏遮罩 + 600px 右侧滑出层、徽标行+标题+操作区、信息网格、重复/稍后提醒卡、内容/备注/可勾选清单（上移下移编辑删除）/截图网格（圆角 4:3、悬浮删除）/活动时间线
+- 弹窗：添加任务/设置/首次引导/周总结/导出/搜索/确认框统一 16px 圆角、强阴影与粗体标题；截图区空态虚线框与缩略图悬浮删除
+- 无头测试同步适配新结构（任务标题按钮打开详情、滚动到截图区、设置按钮多入口去重、批量多选布局稳定），`cargo test -p taskmind-app` 40 项通过
+
+### M6（最终 release 打包）— 已生成并验证（2026-12-18）
+
+- 版本号统一：workspace `package.version = 0.2.0`，core `APP_VERSION = 0.2.0`
+- 图标与版本资源：`crates/app/build.rs` 调用 Windows Kits `rc.exe` 将 `resources/icon.ico` 与 VERSIONINFO（FileDescription/CompanyName/FileVersion/ProductVersion/OriginalFilename）编入 exe；主窗口与浮球 viewport 通过 `ViewportBuilder::with_icon` 使用 `resources/icon.png`
+- 产物（`release/`）：
+  - `TaskMind-0.2.0-x64.exe`：NSIS 3.13 简体中文安装包（LZMA，约 5.4MB；当前用户安装到 `%LOCALAPPDATA%\Programs\TaskMind`，创建桌面/开始菜单快捷方式与卸载项，卸载保留 `%APPDATA%\TaskMind` 数据；未签名）
+  - `TaskMind-0.2.0-portable.exe`：单文件绿色版（约 18.2MB，与 release exe 相同）
+  - `TaskMind-0.2.0-portable.zip`：绿色版压缩包（`TaskMind-0.2.0-portable/TaskMind.exe`，约 7.3MB）
+  - `SHA256SUMS.txt`：以上三件产物的 SHA256（`sha256sum -c` 通过）
+- 验证：release 便携 exe 以隔离数据目录启动正常、浮球透明渲染正常；NSIS 安装包静默安装到临时目录后 `TaskMind.exe` 哈希与源 exe 一致、版本信息 0.2.0、快捷方式与卸载注册表项齐全，静默卸载后安装目录/快捷方式/Uninstall 键均清理且 `%APPDATA%\TaskMind` 保留。安装包脚本在 `packaging/installer.nsi`（需本机/临时提供 NSIS `makensis`；本次使用临时便携版 NSIS 3.13，已清理）
+- 待办：GitHub Release `v0.2.0` 上传与 Authenticode 签名（需证书）未执行
+
+评估与路线见 `../../doc/ai/02-Rust 全量重写评估.html`。
+
+## 构建
+
+```bash
+cargo build -p taskmind-app
+cargo run -p taskmind-app
+cargo test -p taskmind-app     # egui_kittest 无头 UI 流程 + 媒体/AI 草稿单测
+
+# release 打包（在 srccode/taskmind-rs 目录）
+cargo build --release -p taskmind-app
+mkdir -p release
+cp target/release/taskmind-app.exe release/TaskMind-0.2.0-portable.exe
+# 以 Python/Compress-Archive 生成 release/TaskMind-0.2.0-portable.zip（内含 TaskMind-0.2.0-portable/TaskMind.exe）
+makensis packaging/installer.nsi   # 需 NSIS 3.x（脚本内相对路径按 packaging/ 目录解析）
+cd release && sha256sum TaskMind-0.2.0-x64.exe TaskMind-0.2.0-portable.exe TaskMind-0.2.0-portable.zip | sed 's/  / */' > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
+```
+
+> 本机默认使用 `stable-x86_64-pc-windows-msvc` 工具链（需 MSVC Build Tools 2022）；`C:\Users\64848\.cargo\bin` 已加入用户级 PATH（2026-12-17），新开终端可直接使用 `cargo`。

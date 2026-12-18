@@ -1,0 +1,11 @@
+/target
+/release
+**/*.rs.bk
+*.log
+.env
+.env.*
+.idea/
+.vscode/
+.claude/
+.DS_Store
+Thumbs.db

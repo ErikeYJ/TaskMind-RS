@@ -1,0 +1,31 @@
+[package]
+name = "taskmind-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+taskmind-core = { path = "../core" }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+arboard = "3.7.0"
+base64 = "0.22"
+rfd = "0.18.0"
+chrono = "0.4"
+tray-icon = "0.28.0"
+tauri-winrt-notification = "0.8.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+winreg = "0.56"
+
+[dev-dependencies]
+tempfile = "3"
+egui_kittest = "0.38.1"
