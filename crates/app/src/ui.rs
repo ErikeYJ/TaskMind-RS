@@ -1361,7 +1361,7 @@ impl MainUi {
                                                     theme::muted(),
                                                     theme::surface_hover(),
                                                     None,
-                                                    true,
+                                                    false,
                                                 )
                                                 .clicked()
                                                 {
@@ -1608,7 +1608,7 @@ impl MainUi {
                                 theme::muted(),
                                 theme::surface(),
                                 Some(theme::border()),
-                                true,
+                                false,
                             );
                             if project.is_some() || unassigned {
                                 if ui_kit::pill_button(
@@ -1621,7 +1621,7 @@ impl MainUi {
                                     theme::muted(),
                                     theme::surface(),
                                     Some(theme::border()),
-                                    true,
+                                    false,
                                 )
                                 .clicked()
                                 {
@@ -1639,7 +1639,7 @@ impl MainUi {
                                     amber_text(),
                                     amber_bg(),
                                     None,
-                                    true,
+                                    false,
                                 )
                                 .clicked()
                                 {
@@ -1894,7 +1894,7 @@ impl MainUi {
                             ui,
                             format!("已选 {} 项", selected_count),
                             12.0,
-                            true,
+                            false,
                             theme::fg(),
                         );
                         for (action, icon) in [
@@ -2145,7 +2145,7 @@ impl MainUi {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             let (dot, fg, bg, border) = status_palette(task.status);
-            ui_kit::dot_pill(ui, task.status.label(), dot, fg, bg, Some(border), 11.0, true);
+            ui_kit::dot_pill(ui, task.status.label(), dot, fg, bg, Some(border), 11.0, false);
             let due = format_due_label(
                 task.due_date.as_deref(),
                 task.due_time.as_deref(),
@@ -2281,7 +2281,7 @@ impl MainUi {
                             .spacing([16.0, 16.0])
                             .show(ui, |ui| {
                                 let field_label = |ui: &mut Ui, label: &str| {
-                                    ui_kit::text(ui, label, 10.0, true, theme::muted());
+                                    ui_kit::text(ui, label, 10.0, false, theme::muted());
                                     ui.add_space(4.0);
                                 };
                                 ui.vertical(|ui| {
@@ -3582,7 +3582,7 @@ fn detail_repeat_card(ui: &mut Ui, rule: RepeatRule) {
                 ui_kit::text(ui, "重复", 11.0, true, theme::muted());
             });
             ui.add_space(8.0);
-            ui_kit::text(ui, rule.label(), 14.0, true, theme::fg());
+            ui_kit::text(ui, rule.label(), 14.0, false, theme::fg());
             ui.add_space(4.0);
             ui_kit::text(
                 ui,
@@ -3915,7 +3915,7 @@ fn sidebar_nav_item(
         Pos2::new(label_x, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        ui_kit::bold(13.0),
+        ui_kit::font(13.0),
         text_color,
     );
     let mut right = rect.right() - 10.0;
@@ -4008,7 +4008,7 @@ fn sidebar_project_row(
     let galley = ui_kit::layout_job_single_or_wrapped(
         ui,
         &project.name,
-        ui_kit::bold(if archived { 12.0 } else { 13.0 }),
+        ui_kit::font(if archived { 12.0 } else { 13.0 }),
         text_color,
         max_text_w,
         1,
@@ -4135,7 +4135,7 @@ fn warning_box_button(
         label,
         font_id,
         amber_text(),
-        (width - 74.0).max(40.0),
+        (width - 102.0).max(40.0),
         4,
         Some(16.0),
     );
@@ -4640,7 +4640,7 @@ fn draw_task_card(
                     bg,
                     border,
                     11.0,
-                    true,
+                    false,
                 );
             } else {
                 ui_kit::badge_row_item(&mut child, &label, icon, fg, bg, border);

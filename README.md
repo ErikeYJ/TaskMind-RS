@@ -62,7 +62,7 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 ### UI 原版复刻（2026-12-18）
 
 - 新增 `crates/app/src/ui_kit.rs`：按旧版 Tailwind 设计令牌复刻视觉基元（lucide 风格矢量图标 34 个、primary/secondary/ghost/soft/danger 按钮、圆角胶囊与计数徽标、软/强阴影、虚线圆角框、文本截断与换行布局）；`theme.rs` 补齐 `border_strong`、`primary_hover`、`primary_fg`、`warning` 等变量并统一控件圆角/描边/字体
-- 字体改用系统 Microsoft YaHei UI 常规 + 粗体（`msyh.ttc` / `msyhbd.ttc`），新增 `bold` 字体族用于原版 `font-semibold/font-medium` 文案
+- 字体改用系统 Microsoft YaHei UI 常规 + 粗体（`msyh.ttc` / `msyhbd.ttc` 的 TTC 索引 1，而非索引 0 的 Microsoft YaHei）；新增 `bold` 字体族用于原版 `font-semibold` 标题/按钮文字，`font-medium` 按浏览器回退规则映射为常规字重；页头右侧设置图标改为 lucide `settings-2` 双滑杆样式，侧栏底部 AI 提示按原版换行
 - 主界面：248px 侧栏（品牌图标+副标题、视图导航图标/计数胶囊/选中投影、项目分组/新建虚线按钮/置顶/编辑/未关联/已归档搜索、AI 提示卡、设置与版本）；头部（22px 标题+计数胶囊+筛选/AI 徽标+图标按钮+主操作）；AI 未配置横幅；1024px 居中主内容；多选工具栏与批量操作条；任务卡片（圆角 16、悬浮阴影上移、左侧状态色条、项目/客户胶囊、状态/截止/截图/清单徽标、状态操作按钮）；视图虚线空态与图标块
 - 详情抽屉：全屏遮罩 + 600px 右侧滑出层、徽标行+标题+操作区、信息网格、重复/稍后提醒卡、内容/备注/可勾选清单（上移下移编辑删除）/截图网格（圆角 4:3、悬浮删除）/活动时间线
 - 弹窗：添加任务/设置/首次引导/周总结/导出/搜索/确认框统一 16px 圆角、强阴影与粗体标题；截图区空态虚线框与缩略图悬浮删除

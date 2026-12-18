@@ -229,7 +229,7 @@ pub fn apply_style(ctx: &Context, mode: ThemeMode) {
         );
         style.text_styles.insert(
             TextStyle::Button,
-            FontId::new(12.0, FontFamily::Name("bold".into())),
+            FontId::proportional(12.0),
         );
         style.text_styles.insert(
             TextStyle::Small,

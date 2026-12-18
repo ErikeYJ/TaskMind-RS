@@ -206,26 +206,34 @@ impl TaskMindApp {
 
 /// 优先加载系统自带中文字体（YaHei UI 常规 + 粗体），避免发行包体积膨胀。
 pub(crate) fn setup_cjk_fonts(ctx: &egui::Context) {
-    const REGULAR_CANDIDATES: [&str; 3] = [
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/Deng.ttf",
-        "C:/Windows/Fonts/NotoSansSC-VF.ttf",
+    // msyh*.ttc 的索引 1 才是原版 CSS 首选的 Microsoft YaHei UI 字面；
+    // 索引 0 是较宽的 Microsoft YaHei。
+    const REGULAR_CANDIDATES: [(&str, u32); 3] = [
+        ("C:/Windows/Fonts/msyh.ttc", 1),
+        ("C:/Windows/Fonts/Deng.ttf", 0),
+        ("C:/Windows/Fonts/NotoSansSC-VF.ttf", 0),
     ];
-    const BOLD_CANDIDATES: [&str; 3] = [
-        "C:/Windows/Fonts/msyhbd.ttc",
-        "C:/Windows/Fonts/Dengb.ttf",
-        "C:/Windows/Fonts/msyh.ttc",
+    const BOLD_CANDIDATES: [(&str, u32); 3] = [
+        ("C:/Windows/Fonts/msyhbd.ttc", 1),
+        ("C:/Windows/Fonts/Dengb.ttf", 0),
+        ("C:/Windows/Fonts/msyh.ttc", 1),
     ];
+    fn load_font(path: &str, index: u32) -> Option<egui::FontData> {
+        let bytes = std::fs::read(path).ok()?;
+        let mut font = egui::FontData::from_owned(bytes);
+        font.index = index;
+        Some(font)
+    }
     static CACHE: std::sync::OnceLock<(Option<egui::FontData>, Option<egui::FontData>)> =
         std::sync::OnceLock::new();
     let (regular, bold_font) = CACHE.get_or_init(|| {
         let regular = REGULAR_CANDIDATES
             .iter()
-            .find_map(|path| std::fs::read(path).ok().map(egui::FontData::from_owned));
+            .find_map(|(path, index)| load_font(path, *index));
         let bold = if regular.is_some() {
             BOLD_CANDIDATES
                 .iter()
-                .find_map(|path| std::fs::read(path).ok().map(egui::FontData::from_owned))
+                .find_map(|(path, index)| load_font(path, *index))
         } else {
             None
         };

@@ -415,13 +415,10 @@ pub fn paint_icon(
             circle_outline(painter, center, 2.8 * scale, color, sw);
         }
         Icon::Settings2 => {
-            let y_positions = [6.0, 12.0, 18.0];
-            let knob_x = [8.0, 16.0, 10.0];
-            for (y, kx) in y_positions.into_iter().zip(knob_x) {
-                stroke_line(painter, p(rect, 4.0, y), p(rect, kx - 2.0, y), color, sw);
-                stroke_line(painter, p(rect, kx + 2.0, y), p(rect, 20.0, y), color, sw);
-                circle_outline(painter, p(rect, kx, y), 2.2 * scale, color, sw);
-            }
+            stroke_line(painter, p(rect, 20.0, 7.0), p(rect, 11.0, 7.0), color, sw);
+            circle_outline(painter, p(rect, 7.0, 7.0), 3.0 * scale, color, sw);
+            stroke_line(painter, p(rect, 14.0, 17.0), p(rect, 5.0, 17.0), color, sw);
+            circle_outline(painter, p(rect, 17.0, 17.0), 3.0 * scale, color, sw);
         }
         Icon::Download => {
             polyline(
@@ -677,7 +674,7 @@ pub fn button_width(ui: &Ui, label: &str, icon: Option<Icon>, size: ButtonSize) 
     let text_w = if label.is_empty() {
         0.0
     } else {
-        measure_text(ui, label, bold(m.font_size)).x
+        measure_text(ui, label, font(m.font_size)).x
     };
     let icon_w = if icon.is_some() && !label.is_empty() {
         m.icon_size + m.gap
@@ -828,7 +825,7 @@ fn paint_button_in_rect(
     let text_w = if label.is_empty() {
         0.0
     } else {
-        measure_text_painter(painter, label, bold(m.font_size)).x
+        measure_text_painter(painter, label, font(m.font_size)).x
     };
     let icon_w = icon.map_or(0.0, |_| m.icon_size);
     let gap = if icon.is_some() && !label.is_empty() { m.gap } else { 0.0 };
@@ -847,7 +844,7 @@ fn paint_button_in_rect(
             Pos2::new(x, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            bold(m.font_size),
+            font(m.font_size),
             text_color,
         );
     }

@@ -140,7 +140,7 @@ pub fn show_screenshot_section(
             Pos2::new(rect.center().x, rect.center().y + 4.0),
             Align2::CENTER_CENTER,
             "点击添加截图",
-            crate::ui_kit::bold(12.0),
+            crate::ui_kit::font(12.0),
             theme::fg(),
         );
         painter.text(
