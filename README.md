@@ -16,7 +16,7 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 ### M1（core crate 领域规则 / SQLite / 服务）— 已完成
 
 - `cargo test -p taskmind-core`：`rules` 45 项、`services` 66 项全部通过。
-- 数据目录沿用 `%APPDATA%\TaskMind`（可用 `TASKMIND_DATA_DIR` 覆盖做隔离测试）。
+- 数据目录沿用 `%APPDATA%\TaskMind`（可用 `TASKMIND_DATA_DIR` 覆盖做隔离测试）；安装包与开机自启项使用 `TaskMind-RS` 独立标识，可与原版 TaskMind 并存安装（数据目录仍共享、schema v5 兼容）。
 
 ### M2（主界面 MVP）— 已实现并完成自动化交互自测（2026-12-18）
 
@@ -73,11 +73,11 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 - 版本号统一：workspace `package.version = 0.2.0`，core `APP_VERSION = 0.2.0`
 - 图标与版本资源：`crates/app/build.rs` 调用 Windows Kits `rc.exe` 将 `resources/icon.ico` 与 VERSIONINFO（FileDescription/CompanyName/FileVersion/ProductVersion/OriginalFilename）编入 exe；主窗口与浮球 viewport 通过 `ViewportBuilder::with_icon` 使用 `resources/icon.png`
 - 产物（`release/`）：
-  - `TaskMind-0.2.0-x64.exe`：NSIS 3.13 简体中文安装包（LZMA，约 5.4MB；当前用户安装到 `%LOCALAPPDATA%\Programs\TaskMind`，创建桌面/开始菜单快捷方式与卸载项，卸载保留 `%APPDATA%\TaskMind` 数据；未签名）
+  - `TaskMind-0.2.0-x64.exe`：NSIS 3.13 简体中文安装包（LZMA，约 5.4MB；当前用户安装到独立目录 `%LOCALAPPDATA%\Programs\TaskMind-RS`，桌面/开始菜单快捷方式与卸载项均以 `TaskMind-RS` 命名，不覆盖原版 TaskMind 安装；卸载保留 `%APPDATA%\TaskMind` 数据；未签名）
   - `TaskMind-0.2.0-portable.exe`：单文件绿色版（约 18.2MB，与 release exe 相同）
   - `TaskMind-0.2.0-portable.zip`：绿色版压缩包（`TaskMind-0.2.0-portable/TaskMind.exe`，约 7.3MB）
   - `SHA256SUMS.txt`：以上三件产物的 SHA256（`sha256sum -c` 通过）
-- 验证：release 便携 exe 以隔离数据目录启动正常、浮球透明渲染正常；NSIS 安装包静默安装到临时目录后 `TaskMind.exe` 哈希与源 exe 一致、版本信息 0.2.0、快捷方式与卸载注册表项齐全，静默卸载后安装目录/快捷方式/Uninstall 键均清理且 `%APPDATA%\TaskMind` 保留。安装包脚本在 `packaging/installer.nsi`（需本机/临时提供 NSIS `makensis`；本次使用临时便携版 NSIS 3.13，已清理）
+- 验证：release 便携 exe 以隔离数据目录启动正常、浮球透明渲染正常；NSIS 安装包静默默认安装到 `%LOCALAPPDATA%\Programs\TaskMind-RS`，`TaskMind.exe` 哈希与源 exe 一致、版本信息 0.2.0、`TaskMind-RS` 桌面/开始菜单快捷方式与卸载注册表项齐全，不触碰原版 `TaskMind` 路径；静默卸载后 `TaskMind-RS` 安装目录/快捷方式/卸载注册表项均清理，`%APPDATA%\TaskMind` 数据保留；开机自启 HKCU Run 值独立为 `TaskMind-RS`。安装包脚本在 `packaging/installer.nsi`（需本机/临时提供 NSIS `makensis`；本次使用临时便携版 NSIS 3.13，已清理）
 - 待办：GitHub Release `v0.2.0` 上传与 Authenticode 签名（需证书）未执行
 
 评估与路线见 `../../doc/ai/02-Rust 全量重写评估.html`。

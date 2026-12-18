@@ -1,7 +1,7 @@
 #[cfg_attr(test, allow(dead_code))]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg_attr(test, allow(dead_code))]
-const VALUE_NAME: &str = "TaskMind";
+const VALUE_NAME: &str = "TaskMind-RS";
 
 #[cfg(all(windows, not(test)))]
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
