@@ -25,7 +25,7 @@ pub fn valid_release_url(value: &str) -> bool {
         Ok(url) => {
             url.scheme() == "https"
                 && url.host_str() == Some("github.com")
-                && url.path().starts_with("/ErikeYJ/TaskMind/releases/")
+                && url.path().starts_with("/ErikeYJ/TaskMind-RS/releases/")
         }
         Err(_) => false,
     }

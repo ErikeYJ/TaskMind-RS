@@ -21,6 +21,7 @@ pub const PROJECT_COLORS: [&str; 8] = [
 ];
 pub const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 pub const OPENCODE_GO_MODEL: &str = "deepseek-v4.1-flash";
-pub const RELEASES_API: &str = "https://api.github.com/repos/ErikeYJ/TaskMind/releases/latest";
-pub const RELEASES_PAGE: &str = "https://github.com/ErikeYJ/TaskMind/releases/latest";
+pub const RELEASES_API: &str =
+    "https://api.github.com/repos/ErikeYJ/TaskMind-RS/releases/latest";
+pub const RELEASES_PAGE: &str = "https://github.com/ErikeYJ/TaskMind-RS/releases/latest";
 pub const UNDO_TIMEOUT_MS: u64 = 10_000;

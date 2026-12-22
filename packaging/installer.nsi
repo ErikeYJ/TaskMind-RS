@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "TaskMind"
@@ -42,10 +42,20 @@ Section "TaskMind-RS" SecMain
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ; 覆盖安装时先删除旧快捷方式，再以新版 exe 的图标重建
+  Delete "$DESKTOP\${INSTALL_NAME}.lnk"
+  Delete "$SMPROGRAMS\${INSTALL_NAME}\${INSTALL_NAME}.lnk"
   CreateDirectory "$SMPROGRAMS\${INSTALL_NAME}"
-  CreateShortcut "$SMPROGRAMS\${INSTALL_NAME}\${INSTALL_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  CreateShortcut "$SMPROGRAMS\${INSTALL_NAME}\${INSTALL_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
   CreateShortcut "$SMPROGRAMS\${INSTALL_NAME}\卸载 ${INSTALL_NAME}.lnk" "$INSTDIR\uninstall.exe"
-  CreateShortcut "$DESKTOP\${INSTALL_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  CreateShortcut "$DESKTOP\${INSTALL_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  ; 刷新 Shell 图标缓存：先通知应用的 exe 与快捷方式更新，再广播关联变更
+  System::Call 'shell32::SHChangeNotify(i 0x00002000, i 0x0005, w "$INSTDIR\${APP_EXE}", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x00002000, i 0x0005, w "$DESKTOP\${INSTALL_NAME}.lnk", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x00002000, i 0x0005, w "$SMPROGRAMS\${INSTALL_NAME}\${INSTALL_NAME}.lnk", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x00001000, i 0x0005, w "$DESKTOP", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x00001000, i 0x0005, w "$SMPROGRAMS", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x00001000, p 0, p 0)'
 SectionEnd
 
 Section "Uninstall"

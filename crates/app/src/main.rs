@@ -153,6 +153,7 @@ struct TaskMindApp {
     allow_close: bool,
     main_hidden: bool,
     ball_window_styled: bool,
+    window_icons_applied: bool,
 }
 
 impl TaskMindApp {
@@ -185,6 +186,7 @@ impl TaskMindApp {
             allow_close: false,
             main_hidden: start_hidden,
             ball_window_styled: false,
+            window_icons_applied: false,
         }
     }
 
@@ -337,13 +339,19 @@ pub(crate) fn setup_cjk_fonts(ctx: &egui::Context) {
 // ---------------- 托盘 ----------------
 
 fn build_tray() -> Result<TrayIcon, String> {
-    let bytes = include_bytes!("../../../resources/tray.png");
-    let image = image::load_from_memory(bytes)
-        .map_err(|e| format!("托盘图标解码失败：{e}"))?
-        .to_rgba8();
-    let (width, height) = image.dimensions();
-    let icon = tray_icon::Icon::from_rgba(image.into_raw(), width, height)
-        .map_err(|e| format!("托盘图标创建失败：{e}"))?;
+    fn icon_from_png() -> Result<tray_icon::Icon, String> {
+        let bytes = include_bytes!("../../../resources/tray.png");
+        let image = image::load_from_memory(bytes)
+            .map_err(|e| format!("托盘图标解码失败：{e}"))?
+            .to_rgba8();
+        let (width, height) = image.dimensions();
+        tray_icon::Icon::from_rgba(image.into_raw(), width, height)
+            .map_err(|e| format!("托盘图标创建失败：{e}"))
+    }
+    #[cfg(windows)]
+    let icon = tray_icon::Icon::from_resource(1, None).or_else(|_| icon_from_png())?;
+    #[cfg(not(windows))]
+    let icon = icon_from_png()?;
 
     let menu = Menu::new();
     let open = MenuItem::with_id("open", "打开 TaskMind", true, None);
@@ -444,6 +452,65 @@ pub(crate) fn send_reminder_notification(
     ctx.request_repaint();
 }
 
+// ---------------- 窗口图标（使用嵌入的多尺寸 ICO） ----------------
+
+#[cfg(windows)]
+fn find_main_window() -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
+    let title: Vec<u16> = "TaskMind\0".encode_utf16().collect();
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    (pid == std::process::id()).then_some(hwnd)
+}
+
+#[cfg(windows)]
+fn apply_embedded_window_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, SendMessageW, SetWindowPos, ICON_BIG, ICON_SMALL,
+        IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_SETICON,
+    };
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        let load = |metric_x: i32, metric_y: i32| {
+            let cx = GetSystemMetrics(metric_x).max(16);
+            let cy = GetSystemMetrics(metric_y).max(16);
+            LoadImageW(
+                instance,
+                1usize as *const u16,
+                IMAGE_ICON,
+                cx,
+                cy,
+                LR_DEFAULTCOLOR,
+            )
+        };
+        let small = load(SM_CXSMICON, SM_CYSMICON);
+        let big = load(SM_CXICON, SM_CYICON);
+        if !small.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+        }
+        if !big.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big as isize);
+        }
+        if !small.is_null() || !big.is_null() {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
 // ---------------- 透明置顶浮球（窗口样式） ----------------
 
 #[cfg(windows)]
@@ -535,6 +602,15 @@ fn style_ball_window(hwnd: windows_sys::Win32::Foundation::HWND) {
 
 impl eframe::App for TaskMindApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if !self.window_icons_applied {
+            if let Some(hwnd) = find_main_window() {
+                apply_embedded_window_icons(hwnd);
+                self.window_icons_applied = true;
+            } else {
+                ctx.request_repaint();
+            }
+        }
         if !self.main_hidden {
             self.main_ui.observe_window_state(ctx);
         }
@@ -620,6 +696,7 @@ impl eframe::App for TaskMindApp {
             if !self.ball_window_styled {
                 if let Some(hwnd) = find_ball_window() {
                     style_ball_window(hwnd);
+                    apply_embedded_window_icons(hwnd);
                     self.ball_window_styled = true;
                 } else {
                     ctx.request_repaint();
@@ -638,5 +715,74 @@ impl eframe::App for TaskMindApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // 浮球 viewport 依赖透明清屏；主窗口由 CentralPanel 铺满不透明背景。
         [0.0, 0.0, 0.0, 0.0]
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn icon_assets_include_crisp_multi_size_frames() {
+        let png = image::load_from_memory(include_bytes!("../../../resources/icon.png"))
+            .expect("decode icon.png");
+        assert_eq!((png.width(), png.height()), (256, 256));
+        let tray = image::load_from_memory(include_bytes!("../../../resources/tray.png"))
+            .expect("decode tray.png");
+        assert_eq!((tray.width(), tray.height()), (32, 32));
+
+        let ico = include_bytes!("../../../resources/icon.ico");
+        assert_eq!(&ico[0..4], &[0, 0, 1, 0]);
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        assert!(count >= 9, "expected multi-size ICO, got {count} frames");
+        let mut sizes = Vec::new();
+        let mut png_frame = false;
+        for index in 0..count {
+            let entry = 6 + index * 16;
+            let width = ico[entry] as usize;
+            let height = ico[entry + 1] as usize;
+            let width = if width == 0 { 256 } else { width };
+            let height = if height == 0 { 256 } else { height };
+            assert_eq!(width, height);
+            let bytes = u32::from_le_bytes([
+                ico[entry + 8],
+                ico[entry + 9],
+                ico[entry + 10],
+                ico[entry + 11],
+            ]) as usize;
+            let offset = u32::from_le_bytes([
+                ico[entry + 12],
+                ico[entry + 13],
+                ico[entry + 14],
+                ico[entry + 15],
+            ]) as usize;
+            assert!(bytes > 0);
+            assert!(offset + bytes <= ico.len());
+            if width == 256 {
+                png_frame = &ico[offset..offset + 4] == b"\x89PNG";
+            }
+            sizes.push(width);
+        }
+        for required in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
+            assert!(
+                sizes.contains(&required),
+                "icon.ico missing {required}px frame; sizes={sizes:?}"
+            );
+        }
+        assert!(png_frame, "256px ICO frame should be stored as PNG");
+    }
+
+    #[test]
+    fn installer_refreshes_shortcuts_and_shell_icon_cache() {
+        let nsi = include_str!("../../../packaging/installer.nsi");
+        assert!(nsi.contains("SHChangeNotify"));
+        assert!(nsi.contains("0x08000000"), "missing SHCNE_ASSOCCHANGED");
+        assert!(nsi.contains("0x00002000"), "missing SHCNE_UPDATEITEM");
+        assert!(nsi.contains("Delete \"$DESKTOP\\${INSTALL_NAME}.lnk\""));
+        assert!(nsi.contains(
+            "CreateShortcut \"$DESKTOP\\${INSTALL_NAME}.lnk\" \"$INSTDIR\\${APP_EXE}\" \"\" \"$INSTDIR\\${APP_EXE}\" 0"
+        ));
+        assert!(nsi.contains(
+            "CreateShortcut \"$SMPROGRAMS\\${INSTALL_NAME}\\${INSTALL_NAME}.lnk\" \"$INSTDIR\\${APP_EXE}\" \"\" \"$INSTDIR\\${APP_EXE}\" 0"
+        ));
     }
 }

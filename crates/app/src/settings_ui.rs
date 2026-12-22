@@ -146,6 +146,14 @@ impl SettingsUi {
         &self.error
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_update_result_for_test(&mut self, result: UpdateCheckResult) {
+        self.tab = SettingsTab::Update;
+        self.update_checking = false;
+        self.update_rx = None;
+        self.update_result = Some(result);
+    }
+
     /// 选择备份文件后校验并暂存，成功后进入二次确认。
     pub(crate) fn begin_import(&mut self, data_dir: &Path, zip_path: &Path) {
         self.cancel_pending_import();
@@ -844,12 +852,6 @@ impl SettingsUi {
                                         {
                                             open_release = true;
                                         }
-                                    } else if result.ok {
-                                        ui.label(
-                                            RichText::new("当前已是最新版本")
-                                                .size(12.0)
-                                                .color(theme::muted()),
-                                        );
                                     }
                                 }
                             }

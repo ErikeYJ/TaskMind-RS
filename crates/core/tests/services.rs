@@ -20,7 +20,8 @@ use taskmind_core::models::{
 };
 use taskmind_core::reminder::{test_notification, ReminderEngine};
 use taskmind_core::settings::{NotificationPatch, Settings, SettingsPatch, SettingsPatch as PatchAlias};
-use taskmind_core::update_service::parse_update_response;
+use taskmind_core::constants::{RELEASES_API, RELEASES_PAGE};
+use taskmind_core::update_service::{parse_update_response, valid_release_url};
 
 fn input_with(title: &str) -> CreateTaskInput {
     CreateTaskInput {
@@ -2110,28 +2111,60 @@ fn keeps_projects_and_task_associations_after_export_and_import() {
 #[test]
 fn detects_a_newer_release_and_opens_its_github_page() {
     let body = serde_json::json!({
-        "tag_name": "v0.1.7",
-        "name": "TaskMind v0.1.7",
-        "html_url": "https://github.com/ErikeYJ/TaskMind/releases/tag/v0.1.7",
+        "tag_name": "v0.3.1",
+        "name": "TaskMind-RS v0.3.1",
+        "html_url": "https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.1",
         "body": "### 新功能\n- 测试更新",
-        "published_at": "2026-11-17T00:00:00Z"
+        "published_at": "2026-12-22T00:00:00Z"
     })
     .to_string();
-    let result = parse_update_response(200, &body, "0.1.6");
+    let result = parse_update_response(200, &body, "0.3.0");
     assert!(result.ok);
     assert_eq!(result.update_available, Some(true));
-    assert_eq!(result.latest_version.as_deref(), Some("0.1.7"));
+    assert_eq!(result.latest_version.as_deref(), Some("0.3.1"));
     assert!(result.notes.as_deref().unwrap().contains("测试更新"));
     assert_eq!(
         result.release_url.as_deref(),
-        Some("https://github.com/ErikeYJ/TaskMind/releases/tag/v0.1.7")
+        Some("https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.1")
     );
 }
 
 #[test]
+fn update_check_targets_taskmind_rs_and_rejects_old_electron_release_links() {
+    assert_eq!(
+        RELEASES_API,
+        "https://api.github.com/repos/ErikeYJ/TaskMind-RS/releases/latest"
+    );
+    assert_eq!(
+        RELEASES_PAGE,
+        "https://github.com/ErikeYJ/TaskMind-RS/releases/latest"
+    );
+    assert!(valid_release_url(
+        "https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.1"
+    ));
+    assert!(!valid_release_url(
+        "https://github.com/ErikeYJ/TaskMind/releases/tag/v0.1.11"
+    ));
+
+    let body = serde_json::json!({
+        "tag_name": "v0.3.1",
+        "name": "TaskMind-RS v0.3.1",
+        "html_url": "https://github.com/ErikeYJ/TaskMind/releases/tag/v0.1.11",
+        "body": "### 新版本\n- 图标与更新检查修复"
+    })
+    .to_string();
+    let result = parse_update_response(200, &body, "0.3.0");
+    assert!(result.ok);
+    assert_eq!(result.update_available, Some(true));
+    assert_eq!(result.latest_version.as_deref(), Some("0.3.1"));
+    assert_eq!(result.release_url.as_deref(), Some(RELEASES_PAGE));
+    assert!(result.notes.as_deref().unwrap().contains("更新检查修复"));
+}
+
+#[test]
 fn reports_the_current_version_as_latest() {
-    let body = serde_json::json!({ "tag_name": "v0.1.6" }).to_string();
-    let result = parse_update_response(200, &body, "0.1.6");
+    let body = serde_json::json!({ "tag_name": "v0.3.1" }).to_string();
+    let result = parse_update_response(200, &body, "0.3.1");
     assert!(result.ok);
     assert_eq!(result.update_available, Some(false));
     assert_eq!(result.message, "当前已是最新版本");

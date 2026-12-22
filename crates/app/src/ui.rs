@@ -5230,6 +5230,77 @@ mod headless_tests {
     }
 
     #[test]
+    fn settings_update_tab_shows_available_release_and_notes_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui_state = make_ui(dir.path().to_path_buf());
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+
+        {
+            harness
+                .get_all_by_role_and_label(Role::Button, "设置")
+                .next()
+                .expect("设置按钮")
+                .click();
+        }
+        harness.run_steps(8);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "更新")
+                .click();
+        }
+        harness.run_steps(4);
+        {
+            let state = harness.state_mut();
+            state.settings.set_update_result_for_test(
+                taskmind_core::models::UpdateCheckResult {
+                    ok: true,
+                    message: "发现新版本 v0.3.1".to_string(),
+                    current_version: "0.3.0".to_string(),
+                    latest_version: Some("0.3.1".to_string()),
+                    update_available: Some(true),
+                    release_name: Some("TaskMind-RS v0.3.1".to_string()),
+                    release_url: Some(
+                        "https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.1"
+                            .to_string(),
+                    ),
+                    notes: Some("### 更新说明".to_string()),
+                    published_at: None,
+                },
+            );
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("发现新版本 v0.3.1").is_some());
+        assert!(harness.query_by_label("最新版本：v0.3.1").is_some());
+        assert!(harness.query_by_label("### 更新说明").is_some());
+        assert!(harness.query_by_label("打开发布页").is_some());
+
+        {
+            let state = harness.state_mut();
+            state.settings.set_update_result_for_test(
+                taskmind_core::models::UpdateCheckResult {
+                    ok: true,
+                    message: "当前已是最新版本".to_string(),
+                    current_version: "0.3.1".to_string(),
+                    latest_version: Some("0.3.1".to_string()),
+                    update_available: Some(false),
+                    release_name: None,
+                    release_url: None,
+                    notes: None,
+                    published_at: None,
+                },
+            );
+        }
+        harness.run_steps(4);
+        assert_eq!(
+            harness.get_all_by_label("当前已是最新版本").count(),
+            1,
+            "最新版本提示不应重复显示"
+        );
+        assert!(harness.query_by_label("打开发布页").is_none());
+    }
+
+    #[test]
     fn weekly_report_dialog_headless() {
         let dir = tempfile::tempdir().unwrap();
         let mut ui_state = make_ui(dir.path().to_path_buf());
