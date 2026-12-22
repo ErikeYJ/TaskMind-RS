@@ -1331,13 +1331,14 @@ impl BallState {
         );
 
         let icon_px = ball_icon_size(display_inner);
-        let icon_rect = Rect::from_center_size(center, Vec2::splat(icon_px));
         let count = self.top_tasks.len();
-        if count > 0 {
-            draw_bell_icon(painter, icon_rect, Color32::WHITE);
-        } else {
-            draw_check_icon(painter, icon_rect, Color32::WHITE);
-        }
+        draw_brand_mark(
+            painter,
+            center,
+            icon_px * 1.12,
+            Color32::from_rgb(0xff, 0xfd, 0xf8),
+            Color32::from_rgb(0x1b, 0x5b, 0x4a),
+        );
 
         if count > 0 {
             let badge_px = if docked { 20.0 } else { 24.0 };
@@ -1742,8 +1743,36 @@ fn draw_external_link_icon(painter: &egui::Painter, rect: Rect, color: Color32) 
     crate::ui_kit::paint_icon(painter, crate::ui_kit::Icon::ExternalLink, rect, color, 1.5);
 }
 
-fn draw_bell_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    crate::ui_kit::paint_icon(painter, crate::ui_kit::Icon::Bell, rect, color, 1.5);
+fn draw_brand_mark(
+    painter: &egui::Painter,
+    center: Pos2,
+    width: f32,
+    cream: Color32,
+    pine: Color32,
+) {
+    let w = width.max(16.0);
+    let h = w * 0.78;
+    let left = center.x - w * 0.54;
+    let top = center.y - h * 0.56;
+    let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(w, h));
+    let radius = h * 0.42;
+    painter.rect_filled(rect, radius, cream);
+    // 聊天气泡左下角尾巴
+    let tail = vec![
+        Pos2::new(rect.left() + w * 0.22, rect.bottom() - h * 0.02),
+        Pos2::new(rect.left() + w * 0.10, rect.bottom() + h * 0.28),
+        Pos2::new(rect.left() + w * 0.44, rect.bottom() - h * 0.03),
+    ];
+    painter.add(Shape::convex_polygon(tail, cream, Stroke::NONE));
+    // 气泡里的松枝绿对勾
+    let sw = (w * 0.13).max(1.8);
+    let p1 = Pos2::new(rect.left() + w * 0.28, rect.top() + h * 0.55);
+    let p2 = Pos2::new(rect.left() + w * 0.45, rect.top() + h * 0.73);
+    let p3 = Pos2::new(rect.left() + w * 0.73, rect.top() + h * 0.35);
+    painter.add(Shape::line(vec![p1, p2, p3], Stroke::new(sw, pine)));
+    for point in [p1, p2, p3] {
+        painter.circle_filled(point, sw * 0.5, pine);
+    }
 }
 
 fn truncate_to_width(
