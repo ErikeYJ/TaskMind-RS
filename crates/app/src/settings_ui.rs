@@ -18,6 +18,7 @@ use taskmind_core::settings::{
 use taskmind_core::update_service;
 
 use crate::theme;
+use crate::ui_kit::{self, ButtonSize, ButtonVariant, Icon};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
@@ -259,9 +260,9 @@ impl SettingsUi {
             .frame(
                 Frame::new()
                     .fill(theme::surface())
-                    .corner_radius(16.0)
-                    .shadow(crate::ui_kit::shadow_strong())
-                    .inner_margin(Margin::same(18))
+                    .corner_radius(20.0)
+                    .shadow(ui_kit::shadow_strong())
+                    .inner_margin(Margin::same(24))
                     .stroke(Stroke::new(1.0, theme::border())),
             )
             .show(ctx, |ui| {
@@ -269,18 +270,26 @@ impl SettingsUi {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("设置")
-                            .size(17.0)
-                            .strong().family(crate::ui_kit::bold_family())
+                            .font(ui_kit::display(24.0))
                             .color(theme::fg()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("关闭").clicked() {
+                        if ui_kit::button(
+                            ui,
+                            "关闭",
+                            Some(Icon::X),
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
                             close = true;
                         }
                     });
                 });
-                ui.add_space(4.0);
+                ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                     for (tab, label) in [
                         (SettingsTab::Ai, "AI 识别"),
                         (SettingsTab::Notifications, "提醒"),
@@ -289,396 +298,596 @@ impl SettingsUi {
                         (SettingsTab::Update, "更新"),
                         (SettingsTab::About, "关于"),
                     ] {
-                        if ui.selectable_label(self.tab == tab, label).clicked() {
+                        if ui_kit::button(
+                            ui,
+                            label,
+                            None,
+                            if self.tab == tab {
+                                ButtonVariant::Soft
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
                             self.tab = tab;
                         }
                     }
                 });
-                ui.separator();
+                ui.add_space(8.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 if !self.error.is_empty() {
                     ui.colored_label(theme::danger(), &self.error);
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                 }
 
+                let settings_body_h = (ctx.content_rect().height() * 0.60).clamp(260.0, 520.0);
                 ScrollArea::vertical()
-                    .max_height(480.0)
-                    .auto_shrink([false; 2])
-                    .show(ui, |ui| match self.tab {
-                        SettingsTab::Ai => {
-                            ui.label(section_title("AI 识别"));
-                            ui.label(
-                                RichText::new(format!(
-                                    "API Key 状态：{}",
-                                    if public.has_api_key {
-                                        "已配置（本机加密保存）"
-                                    } else {
-                                        "未配置，可手动添加任务"
-                                    }
-                                ))
-                                .size(12.0)
-                                .color(theme::muted()),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    TextEdit::singleline(&mut self.api_key_input)
-                                        .password(!self.show_key)
-                                        .hint_text("粘贴 OpenCode Go 或兼容接口的 API Key")
-                                        .desired_width(420.0),
-                                );
-                                ui.checkbox(&mut self.show_key, "显示");
-                            });
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add(egui::Button::new("保存 Key").fill(theme::primary()))
-                                    .clicked()
-                                {
-                                    save_ai_key = true;
-                                }
-                                if ui.button("清除 Key").clicked() {
-                                    clear_ai_key = true;
-                                }
-                                if ui
-                                    .add_enabled(!self.ai_testing, egui::Button::new("测试连接"))
-                                    .clicked()
-                                {
-                                    start_ai_test = true;
-                                }
-                            });
-                            if !self.ai_test_message.is_empty() {
-                                ui.label(
-                                    RichText::new(&self.ai_test_message)
+                    .max_height(settings_body_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let row_label = |ui: &mut egui::Ui, text: &str| {
+                            ui.add_sized(
+                                [86.0, 22.0],
+                                egui::Label::new(
+                                    RichText::new(text)
                                         .size(12.0)
+                                        .family(ui_kit::medium_family())
                                         .color(theme::muted()),
-                                );
-                            }
-                            ui.add_space(8.0);
-                            ui.label(section_title("模型配置"));
-                            ui.horizontal(|ui| {
-                                ui.label("服务");
-                                let provider_text = match self.provider {
-                                    AiProvider::OpenCodeGo => "OpenCode Go",
-                                    AiProvider::Custom => "自定义兼容接口",
-                                };
-                                egui::ComboBox::from_id_salt("tm_settings_provider")
-                                    .selected_text(provider_text)
-                                    .width(190.0)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.provider,
-                                            AiProvider::OpenCodeGo,
-                                            "OpenCode Go",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.provider,
-                                            AiProvider::Custom,
-                                            "自定义兼容接口",
-                                        );
-                                    });
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Base URL");
-                                ui.add(
-                                    TextEdit::singleline(&mut self.base_url)
-                                        .desired_width(420.0),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("模型");
-                                ui.add(
-                                    TextEdit::singleline(&mut self.model).desired_width(280.0),
-                                );
-                            });
-                            if ui
-                                .add(
-                                    egui::Button::new("保存模型配置")
-                                        .fill(theme::primary_soft()),
-                                )
-                                .clicked()
-                            {
-                                save_ai_config = true;
-                            }
-                        }
-                        SettingsTab::Notifications => {
-                            ui.label(section_title("提醒"));
-                            ui.label(
-                                RichText::new("挂起和已完成的任务不会触发提醒。")
-                                    .size(11.5)
-                                    .color(theme::muted()),
+                                ),
                             );
-                            ui.checkbox(&mut self.notifications_enabled, "开启提醒");
-                            ui.checkbox(&mut self.daily_summary, "每日早间汇总");
-                            ui.horizontal(|ui| {
-                                ui.label("早间汇总时间");
-                                ui.add(
-                                    TextEdit::singleline(&mut self.morning_time)
-                                        .desired_width(70.0)
-                                        .hint_text("HH:MM"),
-                                );
-                            });
-                            ui.checkbox(
-                                &mut self.due_reminders,
-                                "到点提醒（设置了具体时间的任务在截止时间提醒）",
-                            );
-                            if !self.notifications_enabled {
-                                ui.label(
-                                    RichText::new("提醒已关闭，打开后到点提醒与稍后提醒才会生效")
-                                        .size(11.0)
+                        };
+                        match self.tab {
+                            SettingsTab::Ai => {
+                                ui_kit::section_title(ui, "AI 识别");
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    let (dot_rect, _) =
+                                        ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        dot_rect.center(),
+                                        3.5,
+                                        if public.has_api_key {
+                                            theme::success()
+                                        } else {
+                                            theme::warning()
+                                        },
+                                    );
+                                    ui.label(
+                                        RichText::new(if public.has_api_key {
+                                            "API Key 已配置（本机加密保存）"
+                                        } else {
+                                            "未配置 API Key，可手动添加任务"
+                                        })
+                                        .size(12.5)
                                         .color(theme::muted()),
-                                );
-                            }
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add(egui::Button::new("保存提醒设置").fill(theme::primary()))
-                                    .clicked()
-                                {
-                                    save_notifications = true;
-                                }
-                                if ui.button("发送测试通知").clicked() {
-                                    test_notify = true;
-                                }
-                            });
-                        }
-                        SettingsTab::Appearance => {
-                            ui.label(section_title("外观"));
-                            ui.horizontal(|ui| {
-                                ui.label("主题");
-                                egui::ComboBox::from_id_salt("tm_settings_theme")
-                                    .selected_text(match self.theme_mode {
-                                        ThemeMode::System => "跟随系统",
-                                        ThemeMode::Light => "浅色",
-                                        ThemeMode::Dark => "深色",
-                                    })
-                                    .width(150.0)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.theme_mode,
-                                            ThemeMode::System,
-                                            "跟随系统",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.theme_mode,
-                                            ThemeMode::Light,
-                                            "浅色",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.theme_mode,
-                                            ThemeMode::Dark,
-                                            "深色",
-                                        );
-                                    });
-                            });
-                            ui.add_space(8.0);
-                            ui.label(section_title("浮球与启动"));
-                            ui.checkbox(&mut self.ball_visible, "显示桌面浮球");
-                            ui.horizontal(|ui| {
-                                if ui.small_button("重置浮球位置").clicked() {
-                                    outcome.reset_ball = true;
-                                }
-                            });
-                            Frame::new()
-                                .fill(theme::surface_soft())
-                                .stroke(Stroke::new(1.0, theme::border()))
-                                .corner_radius(10.0)
-                                .inner_margin(Margin::same(10))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.vertical(|ui| {
-                                            ui.label(
-                                                RichText::new("浮球大小")
-                                                    .size(12.5)
-                                                    .strong().family(crate::ui_kit::bold_family())
-                                                    .color(theme::fg()),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "当前 {}px。拖到屏幕边缘会自动缩小贴边，拖离后恢复大小。",
-                                                    self.ball_size
-                                                ))
-                                                .size(11.0)
-                                                .color(theme::muted()),
-                                            );
-                                        });
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.spacing_mut().slider_width = 128.0;
-                                                ui.add(
-                                                    egui::Slider::new(
-                                                        &mut self.ball_size,
-                                                        taskmind_core::constants::MIN_BALL_SIZE as i64
-                                                            ..=taskmind_core::constants::MAX_BALL_SIZE
-                                                                as i64,
-                                                    )
-                                                    .step_by(8.0)
-                                                    .show_value(false),
-                                                );
-                                                let (rect, _) = ui.allocate_exact_size(
-                                                    Vec2::splat(44.0),
-                                                    Sense::hover(),
-                                                );
-                                                let diameter =
-                                                    16.0 + (self.ball_size - 56) as f32 * 0.4;
-                                                crate::ball::paint_ball_preview(
-                                                    ui.painter(),
-                                                    rect.center(),
-                                                    diameter,
-                                                );
-                                            },
-                                        );
-                                    });
+                                    );
                                 });
-                            ui.checkbox(
-                                &mut self.autostart,
-                                "开机自动启动（--hidden 到托盘与浮球）",
-                            );
-                            ui.add_space(6.0);
-                            if ui
-                                .add(
-                                    egui::Button::new("保存外观与启动设置")
-                                        .fill(theme::primary()),
-                                )
-                                .clicked()
-                            {
-                                save_appearance = true;
-                            }
-                        }
-                        SettingsTab::Backup => {
-                            ui.label(section_title("数据与备份"));
-                            ui.label(
-                                RichText::new(format!("数据目录：{}", data_dir.display()))
-                                    .size(11.5)
-                                    .color(theme::muted()),
-                            );
-                            ui.checkbox(&mut self.backup_auto, "自动备份");
-                            ui.horizontal(|ui| {
-                                ui.label("保留最近份数");
-                                ui.add(
-                                    egui::DragValue::new(&mut self.backup_keep)
-                                        .range(1..=30),
-                                );
-                            });
-                            if ui.button("保存备份设置").clicked() {
-                                save_backup = true;
-                            }
-                            ui.add_space(4.0);
-                            let last = public
-                                .backup
-                                .last_backup_at
-                                .as_deref()
-                                .map(|v| taskmind_core::date::format_timestamp(Some(v)))
-                                .unwrap_or_else(|| "尚未备份".to_string());
-                            ui.label(
-                                RichText::new(format!("最近自动备份：{last}"))
-                                    .size(11.5)
-                                    .color(theme::muted()),
-                            );
-                            if let Some(error) = public.backup.last_backup_error.as_deref() {
-                                if !error.is_empty() {
-                                    ui.colored_label(theme::danger(), format!("最近错误：{error}"));
-                                }
-                            }
-                            ui.add_space(4.0);
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.button("立即备份").clicked() {
-                                    manual_backup = true;
-                                }
-                                if ui.button("打开备份目录").clicked() {
-                                    open_backup_dir = true;
-                                }
-                                if ui.button("导出备份").clicked() {
-                                    export_backup = true;
-                                }
-                                if ui.button("导入备份").clicked() {
-                                    import_backup = true;
-                                }
-                                if ui.button("打开数据目录").clicked() {
-                                    open_data_dir = true;
-                                }
-                            });
-                            ui.label(
-                                RichText::new("备份包包含数据库、截图与设置，不包含 API Key；导入备份后需重启生效。")
-                                    .size(11.0)
-                                    .color(theme::muted()),
-                            );
-                        }
-                        SettingsTab::Update => {
-                            ui.label(section_title("更新"));
-                            ui.label(
-                                RichText::new(format!(
-                                    "当前版本：v{APP_VERSION}（只检查 GitHub Release 并打开发布页，不静默安装）"
-                                ))
-                                .size(12.0)
-                                .color(theme::muted()),
-                            );
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        !self.update_checking,
-                                        egui::Button::new("检查更新").fill(theme::primary()),
+                                ui.add_space(8.0);
+                                ui_kit::field_label(ui, "API Key");
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    ui.add(
+                                        TextEdit::singleline(&mut self.api_key_input)
+                                            .id(Id::unique("tm_settings_api_key"))
+                                            .password(!self.show_key)
+                                            .hint_text(
+                                                RichText::new(
+                                                    "粘贴 OpenCode Go 或兼容接口的 API Key",
+                                                )
+                                                .color(theme::faint()),
+                                            )
+                                            .desired_width(440.0)
+                                            .margin(Margin::symmetric(11, 9)),
+                                    );
+                                    ui.checkbox(&mut self.show_key, "显示");
+                                });
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if ui_kit::button(
+                                        ui,
+                                        "保存 Key",
+                                        None,
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
                                     )
                                     .clicked()
-                                {
-                                    check_update = true;
-                                }
-                                if self.update_checking {
-                                    ui.label("正在检查更新…");
-                                }
-                            });
-                            if let Some(result) = &self.update_result {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(&result.message).strong().family(crate::ui_kit::bold_family()));
-                                if result.update_available == Some(true) {
-                                    if let Some(version) = &result.latest_version {
-                                        ui.label(format!("最新版本：v{version}"));
+                                    {
+                                        save_ai_key = true;
                                     }
-                                    if let Some(notes) = result.notes.as_deref().filter(|n| !n.trim().is_empty()) {
-                                        Frame::new()
-                                            .fill(theme::surface_soft())
-                                            .stroke(Stroke::new(1.0, theme::border()))
-                                            .corner_radius(8.0)
-                                            .inner_margin(Margin::same(10))
-                                            .show(ui, |ui| {
-                                                ui.label(RichText::new(notes).size(12.0));
-                                            });
+                                    if ui_kit::button(
+                                        ui,
+                                        "清除 Key",
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .clicked()
+                                    {
+                                        clear_ai_key = true;
                                     }
-                                    if ui.button("打开发布页").clicked() {
-                                        open_release = true;
+                                    if ui_kit::button_enabled(
+                                        ui,
+                                        "测试连接",
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        !self.ai_testing,
+                                    )
+                                    .clicked()
+                                    {
+                                        start_ai_test = true;
                                     }
-                                } else if !result.ok {
-                                    // message already shown
-                                } else {
+                                });
+                                if !self.ai_test_message.is_empty() {
+                                    ui.add_space(4.0);
                                     ui.label(
-                                        RichText::new("当前已是最新版本")
-                                            .size(11.5)
+                                        RichText::new(&self.ai_test_message)
+                                            .size(12.0)
                                             .color(theme::muted()),
                                     );
                                 }
+                                ui.add_space(12.0);
+                                ui_kit::section_title(ui, "模型配置");
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    row_label(ui, "服务");
+                                    let options = vec![
+                                        "OpenCode Go".to_string(),
+                                        "自定义兼容接口".to_string(),
+                                    ];
+                                    let selected_idx = match self.provider {
+                                        AiProvider::OpenCodeGo => 0,
+                                        AiProvider::Custom => 1,
+                                    };
+                                    if let Some(index) = ui_kit::select(
+                                        ui,
+                                        "tm_settings_provider",
+                                        Some(selected_idx),
+                                        "OpenCode Go",
+                                        &options,
+                                        210.0,
+                                    ) {
+                                        self.provider = if index == 0 {
+                                            AiProvider::OpenCodeGo
+                                        } else {
+                                            AiProvider::Custom
+                                        };
+                                    }
+                                });
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    row_label(ui, "Base URL");
+                                    ui_kit::text_input(
+                                        ui,
+                                        Id::unique("tm_settings_base_url"),
+                                        &mut self.base_url,
+                                        "https://…",
+                                        440.0,
+                                    );
+                                });
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    row_label(ui, "模型");
+                                    ui_kit::text_input(
+                                        ui,
+                                        Id::unique("tm_settings_model"),
+                                        &mut self.model,
+                                        "模型名称",
+                                        300.0,
+                                    );
+                                });
+                                ui.add_space(8.0);
+                                if ui_kit::button(
+                                    ui,
+                                    "保存模型配置",
+                                    None,
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                )
+                                .clicked()
+                                {
+                                    save_ai_config = true;
+                                }
+                            }
+                            SettingsTab::Notifications => {
+                                ui_kit::section_title(ui, "提醒");
+                                ui.label(
+                                    RichText::new("挂起和已完成的任务不会触发提醒。")
+                                        .size(12.5)
+                                        .color(theme::muted()),
+                                );
+                                ui.add_space(6.0);
+                                ui.checkbox(&mut self.notifications_enabled, "开启提醒");
+                                ui.checkbox(&mut self.daily_summary, "每日早间汇总");
+                                ui.horizontal(|ui| {
+                                    row_label(ui, "早间汇总时间");
+                                    ui_kit::text_input(
+                                        ui,
+                                        Id::unique("tm_settings_morning"),
+                                        &mut self.morning_time,
+                                        "HH:MM",
+                                        80.0,
+                                    );
+                                });
+                                ui.checkbox(
+                                    &mut self.due_reminders,
+                                    "到点提醒（设置了具体时间的任务在截止时间提醒）",
+                                );
+                                if !self.notifications_enabled {
+                                    ui.label(
+                                        RichText::new(
+                                            "提醒已关闭，打开后到点提醒与稍后提醒才会生效",
+                                        )
+                                        .size(12.0)
+                                        .color(theme::muted()),
+                                    );
+                                }
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if ui_kit::button(
+                                        ui,
+                                        "保存提醒设置",
+                                        None,
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .clicked()
+                                    {
+                                        save_notifications = true;
+                                    }
+                                    if ui_kit::button(
+                                        ui,
+                                        "发送测试通知",
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .clicked()
+                                    {
+                                        test_notify = true;
+                                    }
+                                });
+                            }
+                            SettingsTab::Appearance => {
+                                ui_kit::section_title(ui, "外观");
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    row_label(ui, "主题");
+                                    let options = vec![
+                                        "跟随系统".to_string(),
+                                        "浅色".to_string(),
+                                        "深色".to_string(),
+                                    ];
+                                    let selected_idx = match self.theme_mode {
+                                        ThemeMode::System => 0,
+                                        ThemeMode::Light => 1,
+                                        ThemeMode::Dark => 2,
+                                    };
+                                    if let Some(index) = ui_kit::select(
+                                        ui,
+                                        "tm_settings_theme",
+                                        Some(selected_idx),
+                                        "跟随系统",
+                                        &options,
+                                        170.0,
+                                    ) {
+                                        self.theme_mode = match index {
+                                            1 => ThemeMode::Light,
+                                            2 => ThemeMode::Dark,
+                                            _ => ThemeMode::System,
+                                        };
+                                    }
+                                });
+                                ui.add_space(14.0);
+                                ui_kit::section_title(ui, "浮球与启动");
+                                ui.add_space(4.0);
+                                ui.checkbox(&mut self.ball_visible, "显示桌面浮球");
+                                ui.horizontal(|ui| {
+                                    if ui_kit::button(
+                                        ui,
+                                        "重置浮球位置",
+                                        None,
+                                        ButtonVariant::Ghost,
+                                        ButtonSize::Xs,
+                                    )
+                                    .clicked()
+                                    {
+                                        outcome.reset_ball = true;
+                                    }
+                                });
+                                Frame::new()
+                                    .fill(theme::surface_soft())
+                                    .stroke(Stroke::new(1.0, theme::border()))
+                                    .corner_radius(14.0)
+                                    .inner_margin(Margin::same(14))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new("浮球大小")
+                                                        .size(12.5)
+                                                        .family(ui_kit::medium_family())
+                                                        .color(theme::fg()),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "当前 {}px。拖到屏幕边缘会自动缩小贴边，拖离后恢复大小。",
+                                                        self.ball_size
+                                                    ))
+                                                    .size(11.5)
+                                                    .color(theme::muted()),
+                                                );
+                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.spacing_mut().slider_width = 128.0;
+                                                    ui.add(
+                                                        egui::Slider::new(
+                                                            &mut self.ball_size,
+                                                            taskmind_core::constants::MIN_BALL_SIZE
+                                                                as i64
+                                                                ..=taskmind_core::constants::MAX_BALL_SIZE
+                                                                    as i64,
+                                                        )
+                                                        .step_by(8.0)
+                                                        .show_value(false),
+                                                    );
+                                                    let (rect, _) = ui.allocate_exact_size(
+                                                        Vec2::splat(44.0),
+                                                        Sense::hover(),
+                                                    );
+                                                    let diameter =
+                                                        16.0 + (self.ball_size - 56) as f32 * 0.4;
+                                                    crate::ball::paint_ball_preview(
+                                                        ui.painter(),
+                                                        rect.center(),
+                                                        diameter,
+                                                    );
+                                                },
+                                            );
+                                        });
+                                    });
+                                ui.add_space(4.0);
+                                ui.checkbox(
+                                    &mut self.autostart,
+                                    "开机自动启动（--hidden 到托盘与浮球）",
+                                );
+                                ui.add_space(8.0);
+                                if ui_kit::button(
+                                    ui,
+                                    "保存外观与启动设置",
+                                    None,
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Sm,
+                                )
+                                .clicked()
+                                {
+                                    save_appearance = true;
+                                }
+                            }
+                            SettingsTab::Backup => {
+                                ui_kit::section_title(ui, "数据与备份");
+                                ui.label(
+                                    RichText::new(format!("数据目录：{}", data_dir.display()))
+                                        .size(11.5)
+                                        .color(theme::muted()),
+                                );
+                                ui.add_space(6.0);
+                                ui.checkbox(&mut self.backup_auto, "自动备份");
+                                ui.horizontal(|ui| {
+                                    row_label(ui, "保留最近份数");
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.backup_keep)
+                                            .range(1..=30),
+                                    );
+                                    if ui_kit::button(
+                                        ui,
+                                        "保存备份设置",
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .clicked()
+                                    {
+                                        save_backup = true;
+                                    }
+                                });
+                                let last = public
+                                    .backup
+                                    .last_backup_at
+                                    .as_deref()
+                                    .map(|v| taskmind_core::date::format_timestamp(Some(v)))
+                                    .unwrap_or_else(|| "尚未备份".to_string());
+                                ui.label(
+                                    RichText::new(format!("最近自动备份：{last}"))
+                                        .size(11.5)
+                                        .color(theme::muted()),
+                                );
+                                if let Some(error) = public.backup.last_backup_error.as_deref() {
+                                    if !error.is_empty() {
+                                        ui.colored_label(
+                                            theme::danger(),
+                                            format!("最近错误：{error}"),
+                                        );
+                                    }
+                                }
+                                ui.add_space(8.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                    if ui_kit::button(
+                                        ui,
+                                        "立即备份",
+                                        None,
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .clicked()
+                                    {
+                                        manual_backup = true;
+                                    }
+                                    for label in [
+                                        "打开备份目录",
+                                        "导出备份",
+                                        "导入备份",
+                                        "打开数据目录",
+                                    ] {
+                                        if ui_kit::button(
+                                            ui,
+                                            label,
+                                            None,
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                        )
+                                        .clicked()
+                                        {
+                                            match label {
+                                                "打开备份目录" => open_backup_dir = true,
+                                                "导出备份" => export_backup = true,
+                                                "导入备份" => import_backup = true,
+                                                _ => open_data_dir = true,
+                                            }
+                                        }
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(
+                                        "备份包包含数据库、截图与设置，不包含 API Key；导入备份后需重启生效。",
+                                    )
+                                    .size(11.5)
+                                    .color(theme::muted()),
+                                );
+                            }
+                            SettingsTab::Update => {
+                                ui_kit::section_title(ui, "更新");
+                                ui.label(
+                                    RichText::new(format!(
+                                        "当前版本：v{APP_VERSION}（只检查 GitHub Release 并打开发布页，不静默安装）"
+                                    ))
+                                    .size(12.5)
+                                    .color(theme::muted()),
+                                );
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if ui_kit::button_enabled(
+                                        ui,
+                                        "检查更新",
+                                        None,
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                        !self.update_checking,
+                                    )
+                                    .clicked()
+                                    {
+                                        check_update = true;
+                                    }
+                                    if self.update_checking {
+                                        ui.label(
+                                            RichText::new("正在检查更新…")
+                                                .size(12.0)
+                                                .color(theme::muted()),
+                                        );
+                                    }
+                                });
+                                if let Some(result) = &self.update_result {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(&result.message)
+                                            .size(13.0)
+                                            .family(ui_kit::medium_family())
+                                            .color(theme::fg()),
+                                    );
+                                    if result.update_available == Some(true) {
+                                        if let Some(version) = &result.latest_version {
+                                            ui.label(
+                                                RichText::new(format!("最新版本：v{version}"))
+                                                    .size(12.5)
+                                                    .color(theme::fg()),
+                                            );
+                                        }
+                                        if let Some(notes) = result
+                                            .notes
+                                            .as_deref()
+                                            .filter(|n| !n.trim().is_empty())
+                                        {
+                                            ui.add_space(4.0);
+                                            Frame::new()
+                                                .fill(theme::surface_soft())
+                                                .stroke(Stroke::new(1.0, theme::border()))
+                                                .corner_radius(12.0)
+                                                .inner_margin(Margin::same(12))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new(notes)
+                                                            .size(12.0)
+                                                            .color(theme::muted()),
+                                                    );
+                                                });
+                                        }
+                                        ui.add_space(6.0);
+                                        if ui_kit::button(
+                                            ui,
+                                            "打开发布页",
+                                            Some(Icon::ExternalLink),
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                        )
+                                        .clicked()
+                                        {
+                                            open_release = true;
+                                        }
+                                    } else if result.ok {
+                                        ui.label(
+                                            RichText::new("当前已是最新版本")
+                                                .size(12.0)
+                                                .color(theme::muted()),
+                                        );
+                                    }
+                                }
+                            }
+                            SettingsTab::About => {
+                                ui_kit::section_title(ui, "关于");
+                                ui.label(
+                                    RichText::new(format!("TaskMind v{APP_VERSION}"))
+                                        .size(13.5)
+                                        .family(ui_kit::medium_family())
+                                        .color(theme::fg()),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "把客户的活接住：微信截图 → AI 提取任务 → 确认 → 视图管理与桌面浮球。",
+                                    )
+                                    .size(12.5)
+                                    .color(theme::muted()),
+                                );
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(format!("数据目录：{}", data_dir.display()))
+                                        .size(11.5)
+                                        .color(theme::muted()),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "数据全部保存在本机，不上传云端；API Key 使用 Windows DPAPI 加密。",
+                                    )
+                                    .size(11.5)
+                                    .color(theme::muted()),
+                                );
                             }
                         }
-                        SettingsTab::About => {
-                            ui.label(section_title("关于"));
-                            ui.label(format!("TaskMind v{APP_VERSION}"));
-                            ui.label(
-                                RichText::new("把客户的活接住：微信截图 → AI 提取任务 → 确认 → 视图管理与桌面浮球。")
-                                    .size(12.0)
-                                    .color(theme::muted()),
-                            );
-                            ui.add_space(6.0);
-                            ui.label(
-                                RichText::new(format!("数据目录：{}", data_dir.display()))
-                                    .size(11.5)
-                                    .color(theme::muted()),
-                            );
-                            ui.label(
-                                RichText::new("数据全部保存在本机，不上传云端；API Key 使用 Windows DPAPI 加密。")
-                                    .size(11.5)
-                                    .color(theme::muted()),
-                            );
-                        }
                     });
-                ui.separator();
+                ui.add_space(8.0);
+                ui_kit::hairline(ui, theme::border());
                 if !self.error.is_empty() {
+                    ui.add_space(4.0);
                     ui.colored_label(theme::danger(), &self.error);
                 }
             });
@@ -689,51 +898,64 @@ impl SettingsUi {
                 .frame(
                     Frame::new()
                         .fill(theme::surface())
-                        .corner_radius(16.0)
-                    .shadow(crate::ui_kit::shadow_strong())
-                        .inner_margin(Margin::same(18))
+                        .corner_radius(20.0)
+                        .shadow(ui_kit::shadow_strong())
+                        .inner_margin(Margin::same(24))
                         .stroke(Stroke::new(1.0, theme::border())),
                 )
                 .show(ctx, |ui| {
                     ui.set_width(480.0);
                     ui.label(
                         RichText::new("导入备份")
-                            .size(17.0)
-                            .strong().family(crate::ui_kit::bold_family())
+                            .font(ui_kit::display(21.0))
+                            .color(theme::fg()),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("导入会替换当前任务、项目和截图数据。")
+                            .size(13.0)
                             .color(theme::fg()),
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("导入会替换当前任务、项目和截图数据。")
-                            .size(12.5)
-                            .color(theme::fg()),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
                         RichText::new(
                             "当前数据会先自动备份到数据目录下的 pre-import-* 文件夹。API Key 不会从备份恢复，本机已保存的 Key 会保留。",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(theme::muted()),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     ui.label(
                         RichText::new(
                             "确认后将写入待导入标记，请退出并重新打开 TaskMind 完成导入。",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(theme::muted()),
                     );
+                    ui.add_space(12.0);
+                    ui_kit::hairline(ui, theme::border());
                     ui.add_space(10.0);
-                    ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
+                        if ui_kit::button(
+                            ui,
+                            "取消",
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
                             import_decision = Some(false);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new("确认导入").fill(theme::primary()))
-                                .clicked()
+                            if ui_kit::button(
+                                ui,
+                                "确认导入",
+                                None,
+                                ButtonVariant::Primary,
+                                ButtonSize::Sm,
+                            )
+                            .clicked()
                             {
                                 import_decision = Some(true);
                             }
@@ -949,10 +1171,6 @@ impl SettingsUi {
     }
 }
 
-fn section_title(text: &str) -> RichText {
-    RichText::new(text).size(13.0).strong().family(crate::ui_kit::bold_family()).color(theme::fg())
-}
-
 fn open_in_explorer(path: &std::path::Path) {
     #[cfg(target_os = "windows")]
     {
@@ -1015,84 +1233,109 @@ impl OnboardingUi {
             .frame(
                 Frame::new()
                     .fill(theme::surface())
-                    .corner_radius(16.0)
-                    .shadow(crate::ui_kit::shadow_strong())
-                    .inner_margin(Margin::same(22))
+                    .corner_radius(22.0)
+                    .shadow(ui_kit::shadow_strong())
+                    .inner_margin(Margin::same(26))
                     .stroke(Stroke::new(1.0, theme::border())),
             )
             .show(ctx, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(580.0);
                 ui.label(
                     RichText::new("欢迎使用 TaskMind")
-                        .size(21.0)
-                        .strong().family(crate::ui_kit::bold_family())
+                        .font(ui_kit::display(26.0))
                         .color(theme::fg()),
                 );
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new("把微信里的客户任务接住，按紧急程度排好，还能在桌面浮球上随手看。")
-                        .size(12.0)
+                        .size(13.0)
                         .color(theme::muted()),
                 );
-                ui.add_space(8.0);
+                ui.add_space(12.0);
                 ui.columns(3, |cols| {
-                    for (col, (title, desc)) in cols.iter_mut().zip([
-                        ("Ctrl+V 识图", "粘贴微信截图，AI 自动提取"),
-                        ("桌面浮球", "最紧急的 3 件随时可见"),
-                        ("本地保存", "任务和截图存在本机"),
+                    for (col, (title, desc, icon)) in cols.iter_mut().zip([
+                        ("Ctrl+V 识图", "粘贴微信截图，AI 自动提取", Icon::Sparkles),
+                        ("桌面浮球", "最紧急的 3 件随时可见", Icon::Bell),
+                        ("本地保存", "任务和截图存在本机", Icon::Archive),
                     ]) {
                         Frame::new()
                             .fill(theme::surface_soft())
                             .stroke(Stroke::new(1.0, theme::border()))
-                            .corner_radius(8.0)
-                            .inner_margin(Margin::same(8))
+                            .corner_radius(14.0)
+                            .inner_margin(Margin::same(12))
                             .show(col, |ui| {
-                                ui.label(RichText::new(title).size(11.5).strong().family(crate::ui_kit::bold_family()));
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                                ui_kit::paint_icon(ui.painter(), icon, rect, theme::primary(), 1.4);
+                                ui.add_space(6.0);
                                 ui.label(
-                                    RichText::new(desc)
-                                        .size(10.5)
-                                        .color(theme::muted()),
+                                    RichText::new(title)
+                                        .size(12.5)
+                                        .family(ui_kit::medium_family())
+                                        .color(theme::fg()),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(desc).size(11.5).color(theme::muted()),
                                 );
                             });
                     }
                 });
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 Frame::new()
                     .fill(theme::surface_soft())
                     .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(10.0)
-                    .inner_margin(Margin::same(12))
+                    .corner_radius(14.0)
+                    .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("AI Key").size(12.0).strong().family(crate::ui_kit::bold_family()));
+                            ui.label(
+                                RichText::new("AI Key")
+                                    .size(12.5)
+                                    .family(ui_kit::medium_family())
+                                    .color(theme::fg()),
+                            );
                             ui.label(
                                 RichText::new(if public.has_api_key {
                                     "已配置"
                                 } else {
                                     "可稍后填写"
                                 })
-                                .size(11.0)
+                                .size(11.5)
                                 .color(theme::muted()),
                             );
                         });
                         if !public.has_api_key {
+                            ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.add(
                                     TextEdit::singleline(&mut self.api_key_input)
+                                        .id(Id::unique("tm_onboarding_api_key"))
                                         .password(!self.show_key)
-                                        .hint_text("粘贴 OpenCode Go 或兼容接口的 API Key")
-                                        .desired_width(380.0),
+                                        .hint_text(
+                                            RichText::new(
+                                                "粘贴 OpenCode Go 或兼容接口的 API Key",
+                                            )
+                                            .color(theme::faint()),
+                                        )
+                                        .desired_width(390.0)
+                                        .margin(Margin::symmetric(11, 9)),
                                 );
                                 ui.checkbox(&mut self.show_key, "显示");
                             });
+                            ui.add_space(4.0);
                             ui.label(
-                                RichText::new("Key 会使用 Windows DPAPI 加密保存在本机；不填也能手动添加任务。")
-                                    .size(10.5)
-                                    .color(theme::muted()),
+                                RichText::new(
+                                    "Key 会使用 Windows DPAPI 加密保存在本机；不填也能手动添加任务。",
+                                )
+                                .size(11.5)
+                                .color(theme::muted()),
                             );
                         } else {
                             ui.label(
                                 RichText::new("本机已经检测到 API Key，可以直接开始；之后可在设置里修改。")
-                                    .size(11.0)
+                                    .size(12.0)
                                     .color(theme::muted()),
                             );
                         }
@@ -1103,18 +1346,33 @@ impl OnboardingUi {
                     "开机自动启动（登录后只显示托盘与浮球，不弹主窗口）",
                 );
                 if !self.error.is_empty() {
+                    ui.add_space(4.0);
                     ui.colored_label(theme::danger(), &self.error);
                 }
-                ui.add_space(8.0);
-                ui.separator();
+                ui.add_space(12.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("稍后配置").clicked() {
+                    if ui_kit::button(
+                        ui,
+                        "稍后配置",
+                        None,
+                        ButtonVariant::Secondary,
+                        ButtonSize::Md,
+                    )
+                    .clicked()
+                    {
                         finish_without_key = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new("保存并开始").fill(theme::primary()))
-                            .clicked()
+                        if ui_kit::button(
+                            ui,
+                            "保存并开始",
+                            None,
+                            ButtonVariant::Primary,
+                            ButtonSize::Md,
+                        )
+                        .clicked()
                         {
                             finish_with_key = true;
                         }

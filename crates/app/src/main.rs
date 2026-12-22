@@ -204,73 +204,132 @@ impl TaskMindApp {
     }
 }
 
-/// 优先加载系统自带中文字体（YaHei UI 常规 + 粗体），避免发行包体积膨胀。
+/// 注册内置的「温润纸感」字体系统：
+/// - Noto Sans SC Regular / Medium / SemiBold：正文与控件
+/// - Noto Serif SC SemiBold：页面标题、弹窗标题与品牌字标
+/// - IBM Plex Mono：日期、时间与计数等数字信息
+/// - Phosphor Regular / Fill：全应用统一线性图标
+/// - 系统微软雅黑仅作为缺字的最后兜底，不再作为主字体
 pub(crate) fn setup_cjk_fonts(ctx: &egui::Context) {
-    // msyh*.ttc 的索引 1 才是原版 CSS 首选的 Microsoft YaHei UI 字面；
-    // 索引 0 是较宽的 Microsoft YaHei。
-    const REGULAR_CANDIDATES: [(&str, u32); 3] = [
-        ("C:/Windows/Fonts/msyh.ttc", 1),
-        ("C:/Windows/Fonts/Deng.ttf", 0),
-        ("C:/Windows/Fonts/NotoSansSC-VF.ttf", 0),
-    ];
-    const BOLD_CANDIDATES: [(&str, u32); 3] = [
-        ("C:/Windows/Fonts/msyhbd.ttc", 1),
-        ("C:/Windows/Fonts/Dengb.ttf", 0),
-        ("C:/Windows/Fonts/msyh.ttc", 1),
-    ];
-    fn load_font(path: &str, index: u32) -> Option<egui::FontData> {
-        let bytes = std::fs::read(path).ok()?;
-        let mut font = egui::FontData::from_owned(bytes);
-        font.index = index;
-        Some(font)
+    const SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/NotoSansSC-Regular.ttf");
+    const SANS_MEDIUM: &[u8] = include_bytes!("../assets/fonts/NotoSansSC-Medium.ttf");
+    const SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/NotoSansSC-SemiBold.ttf");
+    const SERIF_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/NotoSerifSC-SemiBold.ttf");
+    const PLEX_MONO: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
+
+    fn load_system_fallback() -> Option<egui::FontData> {
+        const CANDIDATES: [(&str, u32); 3] = [
+            ("C:/Windows/Fonts/msyh.ttc", 1),
+            ("C:/Windows/Fonts/Deng.ttf", 0),
+            ("C:/Windows/Fonts/simhei.ttf", 0),
+        ];
+        CANDIDATES.iter().find_map(|(path, index)| {
+            let bytes = std::fs::read(path).ok()?;
+            let mut font = egui::FontData::from_owned(bytes);
+            font.index = *index;
+            Some(font)
+        })
     }
-    static CACHE: std::sync::OnceLock<(Option<egui::FontData>, Option<egui::FontData>)> =
+    static SYSTEM_FALLBACK: std::sync::OnceLock<Option<egui::FontData>> =
         std::sync::OnceLock::new();
-    let (regular, bold_font) = CACHE.get_or_init(|| {
-        let regular = REGULAR_CANDIDATES
-            .iter()
-            .find_map(|(path, index)| load_font(path, *index));
-        let bold = if regular.is_some() {
-            BOLD_CANDIDATES
-                .iter()
-                .find_map(|(path, index)| load_font(path, *index))
-        } else {
-            None
-        };
-        (regular, bold)
-    });
+    let fallback = SYSTEM_FALLBACK.get_or_init(load_system_fallback).clone();
+
     let mut fonts = egui::FontDefinitions::default();
     let default_prop = fonts
         .families
         .get(&egui::FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    let mut regular_family = default_prop.clone();
-    let mut bold_family = default_prop.clone();
-    if let Some(regular) = regular.clone() {
-        fonts.font_data.insert("cjk".to_owned(), regular.into());
-        regular_family.insert(0, "cjk".to_owned());
-        bold_family.push("cjk".to_owned());
-        if let Some(bold) = bold_font.clone() {
-            fonts.font_data.insert("cjk_bold".to_owned(), bold.into());
-            bold_family.insert(0, "cjk_bold".to_owned());
-        } else {
-            bold_family.insert(0, "cjk".to_owned());
-        }
-        let mut mono = fonts
-            .families
-            .get(&egui::FontFamily::Monospace)
-            .cloned()
-            .unwrap_or_default();
-        mono.push("cjk".to_owned());
-        fonts.families.insert(egui::FontFamily::Monospace, mono);
-    }
-    fonts
+    let default_mono = fonts
         .families
-        .insert(egui::FontFamily::Proportional, regular_family);
+        .get(&egui::FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+
+    fonts.font_data.insert(
+        "tm_sans_regular".to_owned(),
+        egui::FontData::from_static(SANS_REGULAR).into(),
+    );
+    fonts.font_data.insert(
+        "tm_sans_medium".to_owned(),
+        egui::FontData::from_static(SANS_MEDIUM).into(),
+    );
+    fonts.font_data.insert(
+        "tm_sans_semibold".to_owned(),
+        egui::FontData::from_static(SANS_SEMIBOLD).into(),
+    );
+    fonts.font_data.insert(
+        "tm_serif_semibold".to_owned(),
+        egui::FontData::from_static(SERIF_SEMIBOLD).into(),
+    );
+    fonts.font_data.insert(
+        "tm_mono".to_owned(),
+        egui::FontData::from_static(PLEX_MONO).into(),
+    );
+    fonts.font_data.insert(
+        "tm_icons".to_owned(),
+        egui_phosphor::Variant::Regular.font_data().into(),
+    );
+    fonts.font_data.insert(
+        "tm_icons_fill".to_owned(),
+        egui_phosphor::Variant::Fill.font_data().into(),
+    );
+    let fb = fallback.as_ref().map(|_| "tm_sys_fallback");
+    if let Some(fallback) = fallback {
+        fonts.font_data.insert("tm_sys_fallback".to_owned(), fallback.into());
+    }
+
+    fn make_family(leading: &[&str], fallback: Option<&str>, tail: &[String]) -> Vec<String> {
+        let mut keys: Vec<String> = leading.iter().map(|name| (*name).to_owned()).collect();
+        if let Some(fallback) = fallback {
+            keys.push(fallback.to_owned());
+        }
+        keys.extend(tail.iter().cloned());
+        keys
+    }
+
+    fonts.families.insert(
+        egui::FontFamily::Proportional,
+        make_family(&["tm_sans_regular"], fb, &default_prop),
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("medium".into()),
+        make_family(
+            &["tm_sans_medium", "tm_sans_regular"],
+            fb,
+            &default_prop,
+        ),
+    );
     fonts.families.insert(
         egui::FontFamily::Name("bold".into()),
-        bold_family,
+        make_family(
+            &["tm_sans_semibold", "tm_sans_medium", "tm_sans_regular"],
+            fb,
+            &default_prop,
+        ),
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("display".into()),
+        make_family(
+            &[
+                "tm_serif_semibold",
+                "tm_sans_semibold",
+                "tm_sans_regular",
+            ],
+            fb,
+            &default_prop,
+        ),
+    );
+    fonts.families.insert(
+        egui::FontFamily::Monospace,
+        make_family(&["tm_mono", "tm_sans_regular"], fb, &default_mono),
+    );
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("icons".into()), vec!["tm_icons".into()]);
+    fonts.families.insert(
+        egui::FontFamily::Name("icons_fill".into()),
+        vec!["tm_icons_fill".into()],
     );
     ctx.set_fonts(fonts);
 }

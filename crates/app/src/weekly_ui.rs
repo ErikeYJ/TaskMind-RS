@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{Duration, Local, NaiveDate, TimeZone, Utc};
 use eframe::egui::{
-    self, Color32, Context, Frame, Id, Margin, RichText, ScrollArea, Stroke, TextEdit,
+    self, Color32, Context, Frame, Id, Margin, RichText, ScrollArea, Stroke, Vec2,
 };
 use taskmind_core::core::Core;
 use taskmind_core::date::{format_timestamp, now_local, parse_local_date};
@@ -13,6 +13,7 @@ use taskmind_core::weekly_report::{
 };
 
 use crate::theme;
+use crate::ui_kit::{self, ButtonSize, ButtonVariant, Icon};
 
 pub enum WeeklyAction {
     None,
@@ -150,13 +151,13 @@ impl WeeklyUi {
             .frame(
                 Frame::new()
                     .fill(theme::surface())
-                    .corner_radius(16.0)
-                    .shadow(crate::ui_kit::shadow_strong())
-                    .inner_margin(Margin::same(18))
+                    .corner_radius(20.0)
+                    .shadow(ui_kit::shadow_strong())
+                    .inner_margin(Margin::same(24))
                     .stroke(Stroke::new(1.0, theme::border())),
             )
             .show(ctx, |ui| {
-                ui.set_width(780.0);
+                ui.set_width(820.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(
@@ -165,8 +166,7 @@ impl WeeklyUi {
                                 .map(|r| r.title.clone())
                                 .unwrap_or_else(|| "工作小结".to_string()),
                         )
-                        .size(17.0)
-                        .strong().family(crate::ui_kit::bold_family())
+                        .font(ui_kit::display(24.0))
                         .color(theme::fg()),
                     );
                     if let Some(report) = &report {
@@ -177,86 +177,179 @@ impl WeeklyUi {
                                 report.total_tasks,
                                 report.advanced_total
                             ))
-                            .size(11.5)
+                            .size(12.0)
                             .color(theme::muted()),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("关闭").clicked() {
+                        if ui_kit::button(
+                            ui,
+                            "关闭",
+                            Some(Icon::X),
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
                             close = true;
                         }
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(10.0);
 
                 ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("上一周").clicked() {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    if ui_kit::button(
+                        ui,
+                        "上一周",
+                        Some(Icon::ChevronLeft),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
+                    {
                         prev_week = true;
                     }
-                    if ui.small_button("下一周").clicked() {
+                    if ui_kit::button(
+                        ui,
+                        "下一周",
+                        Some(Icon::ChevronRight),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
+                    {
                         next_week = true;
                     }
-                    if ui.small_button("回到本周").clicked() {
+                    if ui_kit::button(
+                        ui,
+                        "回到本周",
+                        None,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
+                    {
                         back_to_now = true;
                     }
-                    if ui
-                        .selectable_label(!self.custom_mode, "周视图")
-                        .clicked()
+                    if ui_kit::button(
+                        ui,
+                        "周视图",
+                        None,
+                        if !self.custom_mode {
+                            ButtonVariant::Soft
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
                     {
                         toggle_custom = false;
                     }
-                    if ui
-                        .selectable_label(self.custom_mode, "自定义范围")
-                        .clicked()
+                    if ui_kit::button(
+                        ui,
+                        "自定义范围",
+                        None,
+                        if self.custom_mode {
+                            ButtonVariant::Soft
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
                     {
                         toggle_custom = true;
                     }
                 });
                 if self.custom_mode {
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        ui.add(
-                            TextEdit::singleline(&mut self.custom_start)
-                                .hint_text("开始 YYYY-MM-DD")
-                                .desired_width(130.0),
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui_kit::text_input(
+                            ui,
+                            Id::unique("tm_weekly_custom_start"),
+                            &mut self.custom_start,
+                            "开始 YYYY-MM-DD",
+                            136.0,
                         );
-                        ui.label("至");
-                        ui.add(
-                            TextEdit::singleline(&mut self.custom_end)
-                                .hint_text("结束 YYYY-MM-DD")
-                                .desired_width(130.0),
+                        ui.label(RichText::new("至").size(12.0).color(theme::muted()));
+                        ui_kit::text_input(
+                            ui,
+                            Id::unique("tm_weekly_custom_end"),
+                            &mut self.custom_end,
+                            "结束 YYYY-MM-DD",
+                            136.0,
                         );
-                        if ui.small_button("应用范围").clicked() {
+                        if ui_kit::button(
+                            ui,
+                            "应用范围",
+                            None,
+                            ButtonVariant::Primary,
+                            ButtonSize::Xs,
+                        )
+                        .clicked()
+                        {
                             apply_custom = true;
                         }
                     });
                 }
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("格式").size(11.5).color(theme::muted()));
+                    ui_kit::field_label(ui, "格式");
                     let text_mode = self.format == WeeklyReportFormat::Text;
-                    if ui.selectable_label(text_mode, "纯文本").clicked()
+                    if ui_kit::button(
+                        ui,
+                        "纯文本",
+                        None,
+                        if text_mode {
+                            ButtonVariant::Soft
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
                         && !text_mode
                     {
                         format_changed = true;
                     }
-                    if ui.selectable_label(!text_mode, "Markdown").clicked()
+                    if ui_kit::button(
+                        ui,
+                        "Markdown",
+                        None,
+                        if !text_mode {
+                            ButtonVariant::Soft
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
                         && text_mode
                     {
                         format_changed = true;
                     }
                 });
                 if !self.error.is_empty() {
+                    ui.add_space(6.0);
                     ui.colored_label(theme::danger(), &self.error);
                 }
-                ui.separator();
+                ui.add_space(8.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
 
                 let report_for_view = report.clone();
+                let weekly_body_h = (ctx.content_rect().height() * 0.56).clamp(220.0, 440.0);
                 ScrollArea::vertical()
-                    .max_height(420.0)
-                    .auto_shrink([false; 2])
+                    .max_height(weekly_body_h)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let Some(report) = &report_for_view else {
                             ui.label(
                                 RichText::new("请调整时间范围或日期后重试")
+                                    .size(12.5)
                                     .color(theme::muted()),
                             );
                             return;
@@ -270,10 +363,11 @@ impl WeeklyUi {
                             }
                             ui.label(
                                 RichText::new(label)
-                                    .size(12.0)
-                                    .strong().family(crate::ui_kit::bold_family())
+                                    .size(12.5)
+                                    .family(ui_kit::medium_family())
                                     .color(theme::primary()),
                             );
+                            ui.add_space(6.0);
                             for group in groups {
                                 draw_group(
                                     ui,
@@ -282,32 +376,48 @@ impl WeeklyUi {
                                     &mut override_updates,
                                 );
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                         }
                         if report.groups.is_empty() && report.advanced_groups.is_empty() {
                             ui.label(
                                 RichText::new("这段时间还没有完成或推进中的任务")
-                                    .size(12.0)
+                                    .size(12.5)
                                     .color(theme::muted()),
                             );
                         }
                     });
 
-                ui.separator();
+                ui.add_space(10.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new("复制全文").fill(theme::primary()))
-                        .clicked()
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if ui_kit::button(
+                        ui,
+                        "复制全文",
+                        Some(Icon::Copy),
+                        ButtonVariant::Primary,
+                        ButtonSize::Sm,
+                    )
+                    .clicked()
                     {
                         copy_text = true;
                     }
-                    if ui.button("保存为文件").clicked() {
+                    if ui_kit::button(
+                        ui,
+                        "保存为文件",
+                        Some(Icon::FileText),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                    )
+                    .clicked()
+                    {
                         save_text = true;
                     }
                     ui.label(
                         RichText::new("分组小结可编辑，修改后全文同步更新")
-                            .size(11.0)
-                            .color(theme::muted()),
+                            .size(11.5)
+                            .color(theme::faint()),
                     );
                 });
             });
@@ -423,21 +533,23 @@ fn draw_group(
     Frame::new()
         .fill(theme::surface_soft())
         .stroke(Stroke::new(1.0, theme::border()))
-        .corner_radius(10.0)
-        .inner_margin(Margin::same(10))
+        .corner_radius(14.0)
+        .inner_margin(Margin::same(14))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(10.0, 10.0), egui::Sense::hover());
                 ui.painter().circle_filled(rect.center(), 4.5, color);
                 ui.label(
                     RichText::new(format!("{} · {} 项", group.name, group.tasks.len()))
-                        .size(12.0)
-                        .strong().family(crate::ui_kit::bold_family())
+                        .size(13.0)
+                        .family(ui_kit::bold_family())
                         .color(theme::fg()),
                 );
             });
+            ui.add_space(4.0);
             for task in &group.tasks {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     let at = format_timestamp(
                         task.completed_at
                             .as_deref()
@@ -445,8 +557,8 @@ fn draw_group(
                     );
                     ui.label(
                         RichText::new(at)
-                            .size(10.5)
-                            .color(theme::muted()),
+                            .font(ui_kit::mono(10.5))
+                            .color(theme::faint()),
                     );
                     ui.label(
                         RichText::new(&task.title)
@@ -460,7 +572,7 @@ fn draw_group(
                     if let Some(client) = task.client.as_deref().filter(|c| !c.trim().is_empty()) {
                         ui.label(
                             RichText::new(client)
-                                .size(10.5)
+                                .size(11.5)
                                 .color(theme::muted()),
                         );
                     }
@@ -470,20 +582,32 @@ fn draw_group(
                 .get(&group.override_key)
                 .cloned()
                 .unwrap_or_else(|| group.summary.clone());
-            ui.add_space(4.0);
-            let resp = ui.add(
-                TextEdit::multiline(&mut summary)
-                    .desired_rows(2)
-                    .desired_width(f32::INFINITY),
+            ui.add_space(8.0);
+            let resp = ui_kit::text_area(
+                ui,
+                Id::unique(("tm_weekly_summary", group.override_key.as_str())),
+                &mut summary,
+                "本组小结",
+                f32::INFINITY,
+                2,
             );
             if resp.changed() {
                 updates.push((group.override_key.clone(), summary.clone()));
             }
-            if ui.small_button("复制本组小结").clicked() {
+            ui.add_space(6.0);
+            if ui_kit::button(
+                ui,
+                "复制本组小结",
+                Some(Icon::Copy),
+                ButtonVariant::Secondary,
+                ButtonSize::Xs,
+            )
+            .clicked()
+            {
                 ui.ctx().copy_text(summary.clone());
             }
         });
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 }
 
 fn parse_hex_color(hex: &str) -> Color32 {

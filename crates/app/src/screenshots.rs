@@ -6,6 +6,7 @@ use taskmind_core::media::MediaService;
 use taskmind_core::models::{ScreenshotMeta, Task};
 
 use crate::theme;
+use crate::ui_kit::{self, ButtonSize, ButtonVariant, Icon};
 use crate::media::ImageCache;
 
 
@@ -71,29 +72,22 @@ pub fn show_screenshot_section(
     let count = task.screenshots.len();
 
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-        crate::ui_kit::paint_icon(
-            ui.painter(),
-            crate::ui_kit::Icon::Image,
-            icon_rect,
-            theme::muted(),
-            1.3,
-        );
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+        ui_kit::paint_icon(ui.painter(), Icon::Image, icon_rect, theme::primary(), 1.4);
         ui.label(
             RichText::new(format!("截图（{count}）"))
-                .size(11.0)
-                .strong().family(crate::ui_kit::bold_family())
-                .color(theme::muted())
-                .family(crate::ui_kit::bold_family()),
+                .size(14.0)
+                .family(ui_kit::bold_family())
+                .color(theme::fg()),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::ui_kit::button(
+            if ui_kit::button(
                 ui,
                 "添加截图",
-                Some(crate::ui_kit::Icon::Plus),
-                crate::ui_kit::ButtonVariant::Secondary,
-                crate::ui_kit::ButtonSize::Xs,
+                Some(Icon::Plus),
+                ButtonVariant::Secondary,
+                ButtonSize::Xs,
             )
             .clicked()
             {
@@ -108,7 +102,7 @@ pub fn show_screenshot_section(
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 126.0), Sense::click());
         let hovered = response.hovered();
         let fill = if hovered {
-            crate::ui_kit::fade(theme::primary_soft(), 0.3)
+            theme::primary_soft()
         } else {
             theme::surface_soft()
         };
@@ -120,34 +114,28 @@ pub fn show_screenshot_section(
         crate::ui_kit::dashed_panel_frame(
             ui,
             rect,
-            12.0,
+            14.0,
             fill,
             Stroke::new(1.0, border),
         );
         let painter = ui.painter().clone();
         let icon_rect = Rect::from_center_size(
             Pos2::new(rect.center().x, rect.center().y - 26.0),
-            Vec2::splat(24.0),
+            Vec2::splat(26.0),
         );
-        crate::ui_kit::paint_icon(
-            &painter,
-            crate::ui_kit::Icon::Image,
-            icon_rect,
-            theme::muted(),
-            1.5,
-        );
+        ui_kit::paint_icon(&painter, Icon::Image, icon_rect, theme::primary(), 1.5);
         painter.text(
-            Pos2::new(rect.center().x, rect.center().y + 4.0),
+            Pos2::new(rect.center().x, rect.center().y + 6.0),
             Align2::CENTER_CENTER,
             "点击添加截图",
-            crate::ui_kit::font(12.0),
+            ui_kit::medium(12.5),
             theme::fg(),
         );
         painter.text(
-            Pos2::new(rect.center().x, rect.center().y + 22.0),
+            Pos2::new(rect.center().x, rect.center().y + 25.0),
             Align2::CENTER_CENTER,
             "也可以直接 Ctrl+V 粘贴微信截图",
-            crate::ui_kit::font(11.0),
+            ui_kit::font(11.5),
             theme::muted(),
         );
         if hovered {
@@ -192,7 +180,7 @@ pub fn show_screenshot_section(
                 );
                 let cell_hovered = response.hovered() || del_response.hovered();
                 let painter = ui.painter();
-                painter.rect_filled(cell_rect, 12.0, theme::surface_soft());
+                painter.rect_filled(cell_rect, 14.0, theme::surface_soft());
                 if let Some(tex) = tex {
                     let natural = tex.resolution_vec2();
                     paint_cover(painter, &tex, cell_rect, natural);
@@ -202,17 +190,17 @@ pub fn show_screenshot_section(
                         cell_rect.center(),
                         Align2::CENTER_CENTER,
                         "无法预览",
-                        crate::ui_kit::font(11.0),
+                        ui_kit::font(11.5),
                         theme::muted(),
                     );
                 }
                 painter.rect_stroke(
                     cell_rect,
-                    12.0,
+                    14.0,
                     Stroke::new(
                         1.0,
                         if cell_hovered {
-                            theme::border_strong()
+                            theme::primary()
                         } else {
                             theme::border()
                         },
@@ -225,12 +213,12 @@ pub fn show_screenshot_section(
                     } else {
                         Color32::from_black_alpha(115)
                     };
-                    painter.rect_filled(del_rect, 8.0, bg);
-                    crate::ui_kit::paint_icon(
+                    painter.rect_filled(del_rect, 9.0, bg);
+                    ui_kit::paint_icon(
                         painter,
-                        crate::ui_kit::Icon::Trash2,
+                        Icon::Trash2,
                         del_rect.shrink(7.0),
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 230),
                         1.3,
                     );
                 }
@@ -269,8 +257,8 @@ pub fn show_screenshot_section(
     ui.add_space(8.0);
     ui.label(
         RichText::new("按 Ctrl+V 可以继续追加截图。")
-            .size(11.0)
-            .color(theme::muted()),
+            .size(11.5)
+            .color(theme::faint()),
     );
     outcome.open_lightbox = open_index;
     outcome.delete_request = delete_shot;
@@ -335,32 +323,32 @@ pub fn show_lightbox(
                         state.index + 1,
                         count
                     ))
-                    .size(12.0)
-                    .color(Color32::from_gray(200)),
+                    .font(ui_kit::medium(12.5))
+                    .color(Color32::from_gray(232)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("关闭").clicked() {
+                    if lightbox_button(ui, "关闭", Some(Icon::X)) {
                         close = true;
                     }
-                    if ui.button("重置").clicked() {
+                    if lightbox_button(ui, "重置", Some(Icon::RotateCcw)) {
                         reset_zoom = true;
                     }
-                    if ui.button("+").clicked() {
+                    if lightbox_button(ui, "+", Some(Icon::Plus)) {
                         zoom_in = true;
                     }
                     ui.label(
                         RichText::new(format!("{}%", (state.zoom * 100.0).round() as i32))
-                            .size(12.0)
-                            .color(Color32::from_gray(200)),
+                            .font(ui_kit::mono(12.0))
+                            .color(Color32::from_gray(220)),
                     );
-                    if ui.button("-").clicked() {
+                    if lightbox_button(ui, "-", None) {
                         zoom_out = true;
                     }
                     if count > 1 {
-                        if ui.button("下一张").clicked() {
+                        if lightbox_button(ui, "下一张", Some(Icon::ChevronRight)) {
                             next = true;
                         }
-                        if ui.button("上一张").clicked() {
+                        if lightbox_button(ui, "上一张", Some(Icon::ChevronLeft)) {
                             prev = true;
                         }
                     }
@@ -441,39 +429,58 @@ pub fn show_delete_confirm(ctx: &Context, shot: &ScreenshotMeta) -> DeleteConfir
         .frame(
             Frame::new()
                 .fill(theme::surface())
-                .corner_radius(12.0)
-                .inner_margin(Margin::same(18))
+                .corner_radius(20.0)
+                .shadow(ui_kit::shadow_strong())
+                .inner_margin(Margin::same(24))
                 .stroke(Stroke::new(1.0, theme::border())),
         )
         .show(ctx, |ui| {
-            ui.set_width(340.0);
-            ui.label(RichText::new("删除这张截图？").size(15.0).strong().family(crate::ui_kit::bold_family()));
-            ui.add_space(4.0);
+            ui.set_width(380.0);
             ui.label(
-                RichText::new("截图文件会从本地删除，无法恢复。")
-                    .size(12.0)
-                    .color(theme::muted()),
-            );
-            ui.label(
-                RichText::new(format!("文件：{name}"))
-                    .size(11.0)
-                    .color(theme::muted()),
+                RichText::new("删除这张截图？")
+                    .font(ui_kit::display(21.0))
+                    .color(theme::fg()),
             );
             ui.add_space(8.0);
-            ui.separator();
+            ui.label(
+                RichText::new("截图文件会从本地删除，无法恢复。")
+                    .size(12.5)
+                    .color(theme::muted()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("文件：{name}"))
+                    .font(ui_kit::mono(11.0))
+                    .color(theme::faint()),
+            );
+            ui.add_space(12.0);
+            ui_kit::hairline(ui, theme::border());
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("删除").color(Color32::WHITE))
-                            .fill(theme::danger()),
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui_kit::button(
+                        ui,
+                        "删除",
+                        Some(Icon::Trash2),
+                        ButtonVariant::Danger,
+                        ButtonSize::Sm,
                     )
                     .clicked()
-                {
-                    confirm = true;
-                }
-                if ui.button("取消").clicked() {
-                    cancel = true;
-                }
+                    {
+                        confirm = true;
+                    }
+                    if ui_kit::button(
+                        ui,
+                        "取消",
+                        None,
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                    )
+                    .clicked()
+                    {
+                        cancel = true;
+                    }
+                });
             });
         });
     if modal.backdrop_response.clicked() {
@@ -486,4 +493,16 @@ pub fn show_delete_confirm(ctx: &Context, shot: &ScreenshotMeta) -> DeleteConfir
     } else {
         DeleteConfirmOutcome::None
     }
+}
+
+fn lightbox_button(ui: &mut Ui, label: &str, _icon: Option<Icon>) -> bool {
+    let button = egui::Button::new(
+        RichText::new(label)
+            .font(ui_kit::medium(12.0))
+            .color(Color32::from_gray(232)),
+    )
+    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)))
+    .corner_radius(8.0);
+    ui.add(button).clicked()
 }

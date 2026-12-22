@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Duration as ChronoDuration;
 use eframe::egui::{
-    self, Align, Align2, Color32, ComboBox, Context, Frame, Id, Layout, Margin, Pos2, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    self, Align, Align2, Color32, Context, Frame, Id, Layout, Margin, Pos2, Rect, RichText,
+    ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use taskmind_core::constants::{
     APP_VERSION, MAX_SCREENSHOTS_PER_TASK, PROJECT_COLORS, UNDO_TIMEOUT_MS,
@@ -65,12 +65,8 @@ fn parse_color(hex: &str) -> Color32 {
 
 
 fn status_badge_colors(status: TaskStatus) -> (Color32, Color32) {
-    match status {
-        TaskStatus::Todo => (Color32::from_rgb(0x47, 0x55, 0x69), Color32::from_rgb(0xf1, 0xf5, 0xf9)),
-        TaskStatus::InProgress => (Color32::from_rgb(0xb4, 0x53, 0x09), Color32::from_rgb(0xfe, 0xf3, 0xc7)),
-        TaskStatus::Suspended => (Color32::from_rgb(0x6d, 0x28, 0xd9), Color32::from_rgb(0xed, 0xe9, 0xfe)),
-        TaskStatus::Done => (Color32::from_rgb(0x04, 0x78, 0x57), Color32::from_rgb(0xd1, 0xfa, 0xe5)),
-    }
+    let tone = theme::tone(status_tone(status));
+    (tone.fg, tone.bg)
 }
 
 
@@ -80,8 +76,22 @@ fn badge(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) {
         .corner_radius(10.0)
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(11.0).color(fg));
+            ui.label(
+                RichText::new(text)
+                    .size(11.5)
+                    .family(ui_kit::medium_family())
+                    .color(fg),
+            );
         });
+}
+
+fn status_tone(status: TaskStatus) -> theme::Tone {
+    match status {
+        TaskStatus::Todo => theme::Tone::Neutral,
+        TaskStatus::InProgress => theme::Tone::Progress,
+        TaskStatus::Suspended => theme::Tone::Plum,
+        TaskStatus::Done => theme::Tone::Success,
+    }
 }
 
 fn truncate_chars(text: &str, limit: usize) -> String {
@@ -126,9 +136,9 @@ fn activity_label(kind: taskmind_core::models::TaskActivityType) -> &'static str
 fn modal_frame() -> Frame {
     Frame::new()
         .fill(theme::surface())
-        .corner_radius(16.0)
+        .corner_radius(20.0)
         .shadow(crate::ui_kit::shadow_strong())
-        .inner_margin(Margin::same(20))
+        .inner_margin(Margin::same(24))
         .stroke(Stroke::new(1.0, theme::border()))
 }
 
@@ -1242,9 +1252,8 @@ impl MainUi {
             Stroke::new(1.0, theme::border()),
         );
         let has_key = self.core.settings.public().has_api_key;
-        let footer_h = if has_key { 88.0 } else { 148.0 };
         egui::Panel::bottom("tm_sidebar_footer")
-            .exact_size(footer_h)
+            .exact_size(88.0)
             .resizable(false)
             .frame(Frame::new().fill(theme::surface_soft()))
             .show(ui, |ui| {
@@ -1258,9 +1267,13 @@ impl MainUi {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.add(egui::Image::from_texture(&logo).fit_to_exact_size(Vec2::splat(40.0)));
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui_kit::text(ui, "TaskMind", 15.0, true, theme::fg());
-                ui_kit::text(ui, "把客户的活接住", 11.0, false, theme::muted());
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(
+                    RichText::new("TaskMind")
+                        .font(ui_kit::display(18.5))
+                        .color(theme::fg()),
+                );
+                ui_kit::text(ui, "把客户的活接住", 11.5, false, theme::muted());
             });
         });
         ui.add_space(20.0);
@@ -1335,7 +1348,11 @@ impl MainUi {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    ui_kit::text(ui, "项目", 10.0, true, theme::muted());
+                                    ui.label(
+                                        RichText::new("项目")
+                                            .font(ui_kit::medium(11.5))
+                                            .color(theme::muted()),
+                                    );
                                     ui.with_layout(
                                         Layout::right_to_left(Align::Center),
                                         |ui| {
@@ -1355,12 +1372,12 @@ impl MainUi {
                                                     ui,
                                                     "全部",
                                                     None,
-                                                    10.0,
-                                                    20.0,
-                                                    6.0,
+                                                    11.0,
+                                                    22.0,
+                                                    8.0,
                                                     theme::muted(),
-                                                    theme::surface_hover(),
-                                                    None,
+                                                    theme::surface_soft(),
+                                                    Some(theme::border()),
                                                     false,
                                                 )
                                                 .clicked()
@@ -1473,7 +1490,7 @@ impl MainUi {
         }
     }
 
-    fn sidebar_footer(&mut self, ui: &mut Ui, has_key: bool) {
+    fn sidebar_footer(&mut self, ui: &mut Ui, _has_key: bool) {
         let full = ui.max_rect();
         ui.painter().hline(
             full.x_range(),
@@ -1481,22 +1498,10 @@ impl MainUi {
             Stroke::new(1.0, theme::border()),
         );
         let mut open_settings = false;
-        let mut hide_requested = false;
         Frame::new()
             .inner_margin(Margin::symmetric(12, 12))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(0.0, 8.0);
-                if !has_key {
-                    let resp = warning_box_button(
-                        ui,
-                        ui.available_width(),
-                        "AI 识别未配置，贴图后可手动填写",
-                        true,
-                    );
-                    if resp.clicked() {
-                        open_settings = true;
-                    }
-                }
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
                 let width = ui.available_width();
                 let resp = sidebar_nav_item(
                     ui,
@@ -1511,22 +1516,18 @@ impl MainUi {
                 if resp.clicked() {
                     open_settings = true;
                 }
-                let _ = &mut hide_requested;
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
-                    ui_kit::text(
-                        ui,
-                        format!("TaskMind {}", APP_VERSION),
-                        10.0,
-                        false,
-                        theme::muted(),
+                    ui.label(
+                        RichText::new(format!("TaskMind {}", APP_VERSION))
+                            .font(ui_kit::mono(10.5))
+                            .color(theme::faint()),
                     );
                 });
             });
         if open_settings {
             self.settings.open_from(&self.core.settings.public());
         }
-        let _ = hide_requested;
     }
 
     fn header(&mut self, ui: &mut Ui) {
@@ -1597,18 +1598,22 @@ impl MainUi {
                                     1.5,
                                 );
                             }
-                            ui_kit::text(ui, title, 22.0, true, theme::fg());
+                            ui.label(
+                                RichText::new(title)
+                                    .font(ui_kit::display(26.0))
+                                    .color(theme::fg()),
+                            );
                             ui_kit::pill(
                                 ui,
                                 &count.to_string(),
                                 None,
                                 11.0,
-                                20.0,
+                                22.0,
                                 8.0,
                                 theme::muted(),
-                                theme::surface(),
+                                theme::surface_soft(),
                                 Some(theme::border()),
-                                false,
+                                true,
                             );
                             if project.is_some() || unassigned {
                                 if ui_kit::pill_button(
@@ -1616,10 +1621,10 @@ impl MainUi {
                                     "查看全部",
                                     Some(Icon::X),
                                     11.0,
-                                    20.0,
+                                    22.0,
                                     8.0,
                                     theme::muted(),
-                                    theme::surface(),
+                                    theme::surface_soft(),
                                     Some(theme::border()),
                                     false,
                                 )
@@ -1634,12 +1639,12 @@ impl MainUi {
                                     "AI 未配置",
                                     Some(Icon::Sparkles),
                                     11.0,
-                                    20.0,
+                                    22.0,
                                     8.0,
-                                    amber_text(),
-                                    amber_bg(),
-                                    None,
-                                    false,
+                                    theme::warning(),
+                                    theme::warning_soft(),
+                                    Some(theme::warning_border()),
+                                    true,
                                 )
                                 .clicked()
                                 {
@@ -1647,7 +1652,7 @@ impl MainUi {
                                 }
                             }
                         });
-                        ui_kit::text(ui, subtitle, 12.0, false, theme::muted());
+                        ui_kit::text(ui, subtitle, 12.5, false, theme::muted());
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -1728,76 +1733,13 @@ impl MainUi {
     }
 
     fn main_area(&mut self, ui: &mut Ui) {
-        let public = self.core.settings.public();
-        if public.onboarding_completed && !public.has_api_key {
-            let mut open_settings = false;
-            Frame::new()
-                .inner_margin(Margin {
-                    left: 32,
-                    right: 32,
-                    top: 16,
-                    bottom: 0,
-                })
-                .show(ui, |ui| {
-                    let bg = amber_bg();
-                    let border = amber_border();
-                    let fg = amber_text();
-                    Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, border))
-                        .corner_radius(12.0)
-                        .inner_margin(Margin::symmetric(16, 10))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                let (icon_rect, _) =
-                                    ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                                ui_kit::paint_icon(
-                                    ui.painter(),
-                                    Icon::Sparkles,
-                                    icon_rect,
-                                    fg,
-                                    1.4,
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    let btn = ui_kit::button(
-                                        ui,
-                                        "去设置",
-                                        None,
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Xs,
-                                    );
-                                    if btn.clicked() {
-                                        open_settings = true;
-                                    }
-                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "AI 识别还没配置。你仍然可以手动添加任务和截图；配置 Key 后，Ctrl+V 粘贴截图就能自动填写。",
-                                                )
-                                                .size(12.0)
-                                                .color(fg),
-                                            )
-                                            .wrap(),
-                                        );
-                                    });
-                                });
-                            });
-                        });
-                });
-            if open_settings {
-                self.settings.open_from(&self.core.settings.public());
-            }
-        }
-
         ScrollArea::vertical()
             .auto_shrink([false; 2])
             .id_salt("tm_main_scroll")
             .show(ui, |ui| {
                 ui.add_space(24.0);
                 let available = (ui.available_width() - 64.0).max(200.0);
-                let content_width = available.min(1024.0);
+                let content_width = available.min(1040.0);
                 let side = 32.0 + ((available - content_width) * 0.5).max(0.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -1808,7 +1750,7 @@ impl MainUi {
                     });
                     ui.add_space(32.0);
                 });
-                ui.add_space(24.0);
+                ui.add_space(32.0);
             });
     }
 
@@ -1923,19 +1865,24 @@ impl MainUi {
                                 batch_action = Some(action);
                             }
                         }
-                        ComboBox::from_id_salt("tm_batch_project")
-                            .selected_text("移动到项目…")
-                            .width(132.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut batch_project, Some(None), "不关联项目");
-                                for project in &projects {
-                                    ui.selectable_value(
-                                        &mut batch_project,
-                                        Some(Some(project.id.clone())),
-                                        &project.name,
-                                    );
-                                }
+                        let mut project_options = vec!["不关联项目".to_string()];
+                        project_options.extend(
+                            projects.iter().map(|project| project.name.clone()),
+                        );
+                        if let Some(index) = ui_kit::select(
+                            ui,
+                            "tm_batch_project",
+                            None,
+                            "移动到项目…",
+                            &project_options,
+                            142.0,
+                        ) {
+                            batch_project = Some(if index == 0 {
+                                None
+                            } else {
+                                Some(projects[index - 1].id.clone())
                             });
+                        }
                         if ui_kit::button(
                             ui,
                             "删除",
@@ -2048,46 +1995,69 @@ impl MainUi {
         let desc_galley = ui_kit::layout_job_single_or_wrapped(
             ui,
             description,
-            ui_kit::font(14.0),
+            ui_kit::font(13.5),
             theme::muted(),
-            448.0_f32.min(width - 80.0),
+            440.0_f32.min(width - 96.0),
             3,
-            Some(24.0),
+            Some(23.0),
         );
         let desc_h = desc_galley.size().y;
-        let height = 80.0 + 56.0 + 16.0 + 24.0 + 6.0 + desc_h + 20.0 + 32.0 + 12.0 + 16.0 + 80.0;
+        let height = 56.0 + 72.0 + 24.0 + 32.0 + 12.0 + 2.0 + 16.0 + desc_h + 24.0 + 34.0 + 14.0 + 16.0 + 44.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-        ui_kit::dashed_panel_frame(
-            ui,
-            rect,
-            16.0,
-            theme::surface(),
-            Stroke::new(1.0, theme::border_strong()),
-        );
         let painter = ui.painter().clone();
-        let tile_rect = Rect::from_center_size(
-            Pos2::new(rect.center().x, rect.top() + 80.0 + 28.0),
-            Vec2::splat(56.0),
+        painter.add(ui_kit::shadow_soft().as_shape(rect, 24.0));
+        painter.rect_filled(rect, 24.0, theme::surface());
+        painter.rect_stroke(
+            rect,
+            24.0,
+            Stroke::new(1.0, theme::border()),
+            StrokeKind::Inside,
         );
-        painter.rect_filled(tile_rect, 16.0, theme::primary_soft());
-        let icon_rect = Rect::from_center_size(tile_rect.center(), Vec2::splat(28.0));
+        // 右上角一圈很淡的纸感同心弧，增加温度但不抢内容
+        let arc_center = Pos2::new(rect.right() - 84.0, rect.top() + 28.0);
+        for (radius, alpha) in [(132.0, 0.35_f32), (96.0, 0.5_f32)] {
+            painter.circle_stroke(
+                arc_center,
+                radius,
+                Stroke::new(1.0, ui_kit::fade(theme::primary(), alpha * 0.18)),
+            );
+        }
+        let tile_rect = Rect::from_center_size(
+            Pos2::new(rect.center().x, rect.top() + 56.0 + 36.0),
+            Vec2::splat(72.0),
+        );
+        painter.rect_filled(tile_rect, 22.0, theme::primary_soft());
+        painter.rect_stroke(
+            tile_rect,
+            22.0,
+            Stroke::new(1.0, ui_kit::fade(theme::primary(), 0.16)),
+            StrokeKind::Inside,
+        );
+        let icon_rect = Rect::from_center_size(tile_rect.center(), Vec2::splat(32.0));
         ui_kit::paint_icon(&painter, icon, icon_rect, theme::primary(), 1.8);
-        let title_y = tile_rect.bottom() + 16.0 + 12.0;
+        let seal_center = Pos2::new(tile_rect.right() - 10.0, tile_rect.top() + 10.0);
+        painter.circle_filled(seal_center, 5.5, theme::surface());
+        painter.circle_filled(seal_center, 3.8, theme::accent());
+
+        let title_y = tile_rect.bottom() + 24.0 + 15.0;
         painter.text(
             Pos2::new(rect.center().x, title_y),
             Align2::CENTER_CENTER,
             title,
-            ui_kit::bold(16.0),
+            ui_kit::display(22.0),
             theme::fg(),
         );
-        let desc_top = title_y + 12.0 + 6.0;
-        let desc_pos = Pos2::new(
-            rect.center().x - desc_galley.size().x * 0.5,
-            desc_top,
+        let rule_y = title_y + 22.0;
+        painter.hline(
+            (rect.center().x - 14.0)..=(rect.center().x + 14.0),
+            rule_y,
+            Stroke::new(2.0, theme::accent()),
         );
+        let desc_top = rule_y + 16.0;
+        let desc_pos = Pos2::new(rect.center().x - desc_galley.size().x * 0.5, desc_top);
         painter.galley(desc_pos, desc_galley.clone(), theme::muted());
-        let button_y = desc_top + desc_h + 20.0;
-        let button_h = 32.0;
+        let button_y = desc_top + desc_h + 24.0;
+        let button_h = 34.0;
         let button_w = ui_kit::button_width(ui, "添加任务", Some(Icon::Plus), ButtonSize::Sm);
         let button_rect = Rect::from_min_size(
             Pos2::new(rect.center().x - button_w * 0.5, button_y),
@@ -2103,7 +2073,7 @@ impl MainUi {
                     ui,
                     "添加任务",
                     Some(Icon::Plus),
-                    ButtonVariant::Soft,
+                    ButtonVariant::Primary,
                     ButtonSize::Sm,
                 )
                 .clicked()
@@ -2116,11 +2086,11 @@ impl MainUi {
             *add_clicked = true;
         }
         painter.text(
-            Pos2::new(rect.center().x, button_y + button_h + 12.0 + 8.0),
+            Pos2::new(rect.center().x, button_y + button_h + 14.0 + 8.0),
             Align2::CENTER_CENTER,
             self.view.subtitle(),
-            ui_kit::font(11.0),
-            theme::muted(),
+            ui_kit::font(11.5),
+            theme::faint(),
         );
     }
 
@@ -2145,7 +2115,7 @@ impl MainUi {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             let (dot, fg, bg, border) = status_palette(task.status);
-            ui_kit::dot_pill(ui, task.status.label(), dot, fg, bg, Some(border), 11.0, false);
+            ui_kit::dot_pill(ui, task.status.label(), dot, fg, bg, Some(border), 11.5, true);
             let due = format_due_label(
                 task.due_date.as_deref(),
                 task.due_time.as_deref(),
@@ -2160,7 +2130,7 @@ impl MainUi {
                 client_badge_item(ui, client);
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(5.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let close_w = 36.0;
@@ -2169,9 +2139,8 @@ impl MainUi {
                 ui.add(
                     egui::Label::new(
                         RichText::new(&task.title)
-                            .size(20.0)
-                            .color(theme::fg())
-                            .family(ui_kit::bold_family()),
+                            .font(ui_kit::display(24.0))
+                            .color(theme::fg()),
                     )
                     .wrap(),
                 );
@@ -2194,7 +2163,7 @@ impl MainUi {
         if task.status != TaskStatus::Done {
             // keep layout stable for edits below
         }
-        ui.add_space(16.0);
+        ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
             let action_specs: Vec<(TaskAction, Icon, bool)> = match task.status {
@@ -2240,7 +2209,7 @@ impl MainUi {
                 ui,
                 "编辑",
                 Some(Icon::Pencil),
-                ButtonVariant::Ghost,
+                ButtonVariant::Secondary,
                 ButtonSize::Sm,
             )
             .clicked()
@@ -2259,9 +2228,9 @@ impl MainUi {
                 delete_clicked = true;
             }
         });
-        ui.add_space(16.0);
+        ui.add_space(10.0);
         ui_kit::hairline(ui, theme::border());
-        ui.add_space(20.0);
+        ui.add_space(14.0);
 
         ScrollArea::vertical()
             .auto_shrink([false; 2])
@@ -2273,15 +2242,16 @@ impl MainUi {
                 Frame::new()
                     .fill(theme::surface_soft())
                     .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(12.0)
-                    .inner_margin(Margin::same(16))
+                    .corner_radius(14.0)
+                    .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         egui::Grid::new(ui.scope_id().with("tm_detail_info"))
                             .num_columns(2)
-                            .spacing([16.0, 16.0])
+                            .spacing([18.0, 11.0])
                             .show(ui, |ui| {
                                 let field_label = |ui: &mut Ui, label: &str| {
-                                    ui_kit::text(ui, label, 10.0, false, theme::muted());
+                                    ui_kit::field_label(ui, label);
                                     ui.add_space(4.0);
                                 };
                                 ui.vertical(|ui| {
@@ -2302,7 +2272,7 @@ impl MainUi {
                                             .as_deref()
                                             .filter(|v| !v.trim().is_empty())
                                             .unwrap_or("—"),
-                                        13.0,
+                                        13.5,
                                         false,
                                         theme::fg(),
                                     );
@@ -2332,7 +2302,7 @@ impl MainUi {
                                     ui_kit::text(
                                         ui,
                                         format_timestamp(Some(&task.created_at)),
-                                        13.0,
+                                        13.5,
                                         false,
                                         theme::fg(),
                                     );
@@ -2347,7 +2317,7 @@ impl MainUi {
                                             .as_deref()
                                             .map(|v| format_timestamp(Some(v)))
                                             .unwrap_or_else(|| "—".to_string()),
-                                        13.0,
+                                        13.5,
                                         false,
                                         theme::fg(),
                                     );
@@ -2361,7 +2331,7 @@ impl MainUi {
                                             .as_deref()
                                             .map(|v| format_timestamp(Some(v)))
                                             .unwrap_or_else(|| "—".to_string()),
-                                        13.0,
+                                        13.5,
                                         false,
                                         theme::fg(),
                                     );
@@ -2376,7 +2346,7 @@ impl MainUi {
                                             .as_deref()
                                             .map(|v| format_timestamp(Some(v)))
                                             .unwrap_or_else(|| "—".to_string()),
-                                        13.0,
+                                        13.5,
                                         false,
                                         theme::fg(),
                                     );
@@ -2384,7 +2354,7 @@ impl MainUi {
                                 ui.end_row();
                             });
                     });
-                ui.add_space(24.0);
+                ui.add_space(18.0);
 
                 // repeat / snooze cards
                 let show_repeat = task.repeat_rule.is_some();
@@ -2407,7 +2377,7 @@ impl MainUi {
                     } else {
                         detail_snooze_card(ui, &task, &mut snooze_action);
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(18.0);
                 }
 
                 // content
@@ -2416,22 +2386,26 @@ impl MainUi {
                 Frame::new()
                     .fill(theme::surface())
                     .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(12.0)
+                    .corner_radius(14.0)
                     .inner_margin(Margin::same(16))
                     .show(ui, |ui| {
-                        let text = if task.content.trim().is_empty() {
+                        ui.set_min_width(ui.available_width());
+                        let empty = task.content.trim().is_empty();
+                        let text = if empty {
                             "没有填写任务内容"
                         } else {
                             task.content.trim()
                         };
                         ui.add(
                             egui::Label::new(
-                                RichText::new(text).size(14.0).color(theme::fg()),
+                                RichText::new(text)
+                                    .size(if empty { 13.0 } else { 14.0 })
+                                    .color(if empty { theme::muted() } else { theme::fg() }),
                             )
                             .wrap(),
                         );
                     });
-                ui.add_space(24.0);
+                ui.add_space(18.0);
 
                 if !task.notes.trim().is_empty() {
                     detail_section_header(ui, None, "备注");
@@ -2439,9 +2413,10 @@ impl MainUi {
                     Frame::new()
                         .fill(theme::surface_soft())
                         .stroke(Stroke::new(1.0, theme::border()))
-                        .corner_radius(12.0)
+                        .corner_radius(14.0)
                         .inner_margin(Margin::same(16))
                         .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(task.notes.trim())
@@ -2451,7 +2426,7 @@ impl MainUi {
                                 .wrap(),
                             );
                         });
-                    ui.add_space(24.0);
+                    ui.add_space(18.0);
                 }
 
                 // checklist
@@ -2470,14 +2445,15 @@ impl MainUi {
                 Frame::new()
                     .fill(theme::surface())
                     .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(12.0)
+                    .corner_radius(14.0)
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         if task.checklist.is_empty() {
                             ui_kit::text(
                                 ui,
                                 "还没有子项，可以把联系客户、备料、上门安装等步骤拆开逐项勾选。",
-                                12.0,
+                                12.5,
                                 false,
                                 theme::muted(),
                             );
@@ -2489,11 +2465,12 @@ impl MainUi {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
                                     let input_w = (ui.available_width() - 120.0).max(120.0);
-                                    ui.add(
-                                        TextEdit::singleline(
-                                            &mut self.detail_checklist_edit_title,
-                                        )
-                                        .desired_width(input_w),
+                                    ui_kit::text_input(
+                                        ui,
+                                        Id::unique("tm_detail_checklist_edit"),
+                                        &mut self.detail_checklist_edit_title,
+                                        "子项内容",
+                                        input_w,
                                     );
                                     if ui_kit::button(
                                         ui,
@@ -2605,7 +2582,7 @@ impl MainUi {
                                             theme::fg()
                                         };
                                         let mut rich = RichText::new(&item.title)
-                                            .size(13.0)
+                                            .size(13.5)
                                             .color(text_color);
                                         if item.done {
                                             rich = rich.strikethrough();
@@ -2695,10 +2672,12 @@ impl MainUi {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let input_w = (ui.available_width() - 64.0).max(120.0);
-                            let input_resp = ui.add(
-                                TextEdit::singleline(&mut self.detail_checklist_input)
-                                    .hint_text("添加子项，例如：联系客户 / 备料 / 上门安装")
-                                    .desired_width(input_w),
+                            let input_resp = ui_kit::text_input(
+                                ui,
+                                Id::unique("tm_detail_checklist_add"),
+                                &mut self.detail_checklist_input,
+                                "添加子项，例如：联系客户 / 备料 / 上门安装",
+                                input_w,
                             );
                             let enter = input_resp.lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -2719,7 +2698,7 @@ impl MainUi {
                             }
                         });
                     });
-                ui.add_space(24.0);
+                ui.add_space(18.0);
 
                 // screenshots
                 shot_outcome = Some(screenshots::show_screenshot_section(
@@ -2728,7 +2707,7 @@ impl MainUi {
                     &mut self.image_cache,
                     &self.media,
                 ));
-                ui.add_space(24.0);
+                ui.add_space(18.0);
 
                 // activities
                 detail_section_header(ui, None, "活动记录");
@@ -2736,11 +2715,12 @@ impl MainUi {
                 Frame::new()
                     .fill(theme::surface())
                     .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(12.0)
+                    .corner_radius(14.0)
                     .inner_margin(Margin::same(16))
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         if self.detail_activities.is_empty() {
-                            ui_kit::text(ui, "暂无活动记录", 12.0, false, theme::muted());
+                            ui_kit::text(ui, "暂无活动记录", 12.5, false, theme::muted());
                         }
                         for activity in self.detail_activities.iter().rev().take(30) {
                             let mut line = activity_label(activity.kind).to_string();
@@ -2765,13 +2745,13 @@ impl MainUi {
                                 );
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui_kit::text(ui, line, 12.0, false, theme::fg());
+                                    ui_kit::text(ui, line, 12.5, false, theme::fg());
                                     ui_kit::text(
                                         ui,
                                         format_timestamp(Some(&activity.created_at)),
-                                        10.0,
+                                        11.0,
                                         false,
-                                        theme::muted(),
+                                        theme::faint(),
                                     );
                                 });
                             });
@@ -2880,7 +2860,7 @@ impl MainUi {
             return;
         }
         let screen = ctx.content_rect();
-        let drawer_width = 600.0_f32.min(screen.width());
+        let drawer_width = 620.0_f32.min(screen.width());
         let drawer_rect = Rect::from_min_max(
             Pos2::new(screen.right() - drawer_width, screen.top()),
             screen.max,
@@ -2895,15 +2875,7 @@ impl MainUi {
                     ui.allocate_exact_size(screen.size(), Sense::click());
                 let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
                 let painter = ui.painter().clone();
-                painter.rect_filled(
-                    backdrop_rect,
-                    0.0,
-                    if theme::dark() {
-                        Color32::from_rgba_unmultiplied(0, 0, 0, 148)
-                    } else {
-                        Color32::from_rgba_unmultiplied(2, 6, 23, 107)
-                    },
-                );
+                painter.rect_filled(backdrop_rect, 0.0, theme::overlay());
                 if backdrop.clicked()
                     && !pointer.is_some_and(|pos| drawer_rect.contains(pos))
                 {
@@ -2924,9 +2896,9 @@ impl MainUi {
                         Frame::new()
                             .fill(theme::surface())
                             .inner_margin(Margin {
-                                left: 24,
-                                right: 24,
-                                top: 20,
+                                left: 26,
+                                right: 26,
+                                top: 18,
                                 bottom: 16,
                             })
                             .show(ui, |ui| {
@@ -3082,125 +3054,191 @@ impl MainUi {
         egui::Modal::new(Id::unique("tm_task_form"))
             .frame(modal_frame())
             .show(ctx, |ui| {
-                ui.set_width(560.0);
-                ui.heading(heading);
-                ui.add_space(4.0);
-
-                ui.label(RichText::new("标题").size(12.0).color(theme::muted()));
-                let title_resp = ui.add(
-                    TextEdit::singleline(&mut form.title)
-                        .id(Id::unique("tm_task_title"))
-                        .hint_text("要做什么？")
-                        .desired_width(f32::INFINITY),
+                ui.set_width(580.0);
+                ui.label(
+                    RichText::new(heading)
+                        .font(ui_kit::display(24.0))
+                        .color(theme::fg()),
                 );
+                ui.add_space(12.0);
+
+                let title_label = ui_kit::field_label(ui, "标题");
+                ui.add_space(4.0);
+                let title_resp = ui_kit::text_input(
+                    ui,
+                    Id::unique("tm_task_title"),
+                    &mut form.title,
+                    "要做什么？",
+                    f32::INFINITY,
+                )
+                .labelled_by(title_label.id);
                 if form.focus_title {
                     title_resp.request_focus();
                     form.focus_title = false;
                 }
+                ui.add_space(10.0);
 
-                ui.label(RichText::new("内容").size(12.0).color(theme::muted()));
-                ui.add(
-                    TextEdit::multiline(&mut form.content)
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("任务说明（可选）"),
-                );
+                let content_label = ui_kit::field_label(ui, "内容");
+                ui.add_space(4.0);
+                ui_kit::text_area(
+                    ui,
+                    Id::unique("tm_task_content"),
+                    &mut form.content,
+                    "任务说明（可选）",
+                    f32::INFINITY,
+                    3,
+                )
+                .labelled_by(content_label.id);
+                ui.add_space(10.0);
 
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("客户").size(12.0).color(theme::muted()));
-                        ui.add(
-                            TextEdit::singleline(&mut form.client)
-                                .desired_width(220.0)
-                                .hint_text("客户名称（可选）"),
-                        );
+                ui.columns(2, |cols| {
+                    let left = &mut cols[0];
+                    ui_kit::field_label(left, "客户 / 来源");
+                    left.add_space(4.0);
+                    ui_kit::text_input(
+                        left,
+                        Id::unique("tm_task_client"),
+                        &mut form.client,
+                        "客户名称（可选）",
+                        f32::INFINITY,
+                    );
+                    let right = &mut cols[1];
+                    ui_kit::field_label(right, "项目");
+                    right.add_space(4.0);
+                    let mut options = vec!["未关联项目".to_string()];
+                    options.extend(projects.iter().map(|project| project.name.clone()));
+                    let selected_idx = form.project_id.as_ref().and_then(|id| {
+                        projects
+                            .iter()
+                            .position(|project| &project.id == id)
+                            .map(|index| index + 1)
                     });
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("项目").size(12.0).color(theme::muted()));
-                        let selected_text = form
-                            .project_id
-                            .as_ref()
-                            .and_then(|id| projects.iter().find(|p| &p.id == id))
-                            .map(|p| p.name.clone())
-                            .unwrap_or_else(|| "未关联项目".to_string());
-                        ComboBox::from_id_salt("tm_task_project")
-                            .selected_text(selected_text)
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut form.project_id, None, "未关联项目");
-                                for project in &projects {
-                                    ui.selectable_value(
-                                        &mut form.project_id,
-                                        Some(project.id.clone()),
-                                        &project.name,
-                                    );
+                    if let Some(index) = ui_kit::select(
+                        right,
+                        "tm_task_project",
+                        selected_idx,
+                        "未关联项目",
+                        &options,
+                        (right.available_width() - 8.0).max(140.0),
+                    ) {
+                        form.project_id = if index == 0 {
+                            None
+                        } else {
+                            Some(projects[index - 1].id.clone())
+                        };
+                    }
+                });
+                ui.add_space(10.0);
+
+                ui_kit::field_label(ui, "截止时间");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui_kit::text_input(
+                        ui,
+                        Id::unique("tm_task_due_date"),
+                        &mut form.due_date,
+                        "YYYY-MM-DD",
+                        128.0,
+                    );
+                    ui_kit::text_input(
+                        ui,
+                        Id::unique("tm_task_due_time"),
+                        &mut form.due_time,
+                        "HH:MM",
+                        76.0,
+                    );
+                    for (label, action) in [("今天", 0u8), ("明天", 1u8), ("清除", 2u8)] {
+                        if ui_kit::pill_button(
+                            ui,
+                            label,
+                            None,
+                            11.0,
+                            26.0,
+                            8.0,
+                            theme::muted(),
+                            theme::surface_soft(),
+                            Some(theme::border()),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            match action {
+                                0 => form.due_date = today.clone(),
+                                1 => form.due_date = tomorrow.clone(),
+                                _ => {
+                                    form.due_date.clear();
+                                    form.due_time.clear();
                                 }
-                            });
-                    });
-                });
-
-                ui.label(RichText::new("截止时间").size(12.0).color(theme::muted()));
-                ui.horizontal(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut form.due_date)
-                            .desired_width(120.0)
-                            .hint_text("YYYY-MM-DD"),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut form.due_time)
-                            .desired_width(70.0)
-                            .hint_text("HH:MM"),
-                    );
-                    if ui.small_button("今天").clicked() {
-                        form.due_date = today.clone();
-                    }
-                    if ui.small_button("明天").clicked() {
-                        form.due_date = tomorrow.clone();
-                    }
-                    if ui.small_button("清除").clicked() {
-                        form.due_date.clear();
-                        form.due_time.clear();
-                    }
-                });
-
-                ui.label(RichText::new("重复").size(12.0).color(theme::muted()));
-                let repeat_text = form
-                    .repeat
-                    .map(|r| r.label().to_string())
-                    .unwrap_or_else(|| "不重复".to_string());
-                ComboBox::from_id_salt("tm_task_repeat")
-                    .selected_text(repeat_text)
-                    .width(140.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut form.repeat, None, "不重复");
-                        for rule in [RepeatRule::Daily, RepeatRule::Weekly, RepeatRule::Monthly] {
-                            ui.selectable_value(&mut form.repeat, Some(rule), rule.label());
+                            }
                         }
-                    });
+                    }
+                });
+                ui.add_space(10.0);
 
-                ui.label(RichText::new("备注").size(12.0).color(theme::muted()));
-                ui.add(
-                    TextEdit::multiline(&mut form.notes)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("备注（可选）"),
+                ui_kit::field_label(ui, "重复");
+                ui.add_space(4.0);
+                let rules = [RepeatRule::Daily, RepeatRule::Weekly, RepeatRule::Monthly];
+                let mut options = vec!["不重复".to_string()];
+                options.extend(rules.iter().map(|rule| rule.label().to_string()));
+                let selected_idx = form
+                    .repeat
+                    .and_then(|current| rules.iter().position(|rule| *rule == current))
+                    .map(|index| index + 1);
+                if let Some(index) =
+                    ui_kit::select(ui, "tm_task_repeat", selected_idx, "不重复", &options, 170.0)
+                {
+                    form.repeat = if index == 0 {
+                        None
+                    } else {
+                        Some(rules[index - 1])
+                    };
+                }
+                ui.add_space(10.0);
+
+                ui_kit::field_label(ui, "备注");
+                ui.add_space(4.0);
+                ui_kit::text_area(
+                    ui,
+                    Id::unique("tm_task_notes"),
+                    &mut form.notes,
+                    "备注（可选）",
+                    f32::INFINITY,
+                    2,
                 );
 
                 if !form.error.is_empty() {
+                    ui.add_space(6.0);
                     ui.colored_label(theme::danger(), &form.error);
                 }
-                ui.add_space(6.0);
-                ui.separator();
+                ui.add_space(10.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("保存").color(Color32::WHITE)).fill(theme::primary()))
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::button(
+                            ui,
+                            "保存",
+                            None,
+                            ButtonVariant::Primary,
+                            ButtonSize::Sm,
+                        )
                         .clicked()
-                    {
-                        submit = true;
-                    }
-                    if ui.button("取消").clicked() {
-                        keep = false;
-                    }
+                        {
+                            submit = true;
+                        }
+                        if ui_kit::button(
+                            ui,
+                            "取消",
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            keep = false;
+                        }
+                    });
                 });
             });
 
@@ -3232,64 +3270,112 @@ impl MainUi {
         egui::Modal::new(Id::unique("tm_project_form"))
             .frame(modal_frame())
             .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.heading(heading);
-                ui.label(RichText::new("项目名称").size(12.0).color(theme::muted()));
-                let name_resp = ui.add(
-                    TextEdit::singleline(&mut form.name)
-                        .id(Id::unique("tm_project_name"))
-                        .desired_width(f32::INFINITY)
-                        .hint_text("例如：报价项目"),
+                ui.set_width(400.0);
+                ui.label(
+                    RichText::new(heading)
+                        .font(ui_kit::display(24.0))
+                        .color(theme::fg()),
+                );
+                ui.add_space(12.0);
+                ui_kit::field_label(ui, "项目名称");
+                ui.add_space(4.0);
+                let name_resp = ui_kit::text_input(
+                    ui,
+                    Id::unique("tm_project_name"),
+                    &mut form.name,
+                    "例如：报价项目",
+                    f32::INFINITY,
                 );
                 if form.focus_name {
                     name_resp.request_focus();
                     form.focus_name = false;
                 }
-                ui.label(RichText::new("颜色").size(12.0).color(theme::muted()));
+                ui.add_space(12.0);
+                ui_kit::field_label(ui, "颜色");
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     for color in PROJECT_COLORS {
                         let color32 = parse_color(color);
                         let selected = form.color.eq_ignore_ascii_case(color);
-                        let button = egui::Button::new(RichText::new("●").color(color32).size(20.0))
-                            .fill(if selected { theme::surface_hover() } else { theme::surface() })
-                            .stroke(Stroke::new(
-                                if selected { 2.0 } else { 1.0 },
-                                if selected { color32 } else { theme::border() },
-                            ));
-                        if ui.add(button).clicked() {
+                        let (rect, response) =
+                            ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                        let painter = ui.painter();
+                        if response.hovered() || selected {
+                            painter.circle_filled(rect.center(), 14.0, theme::surface_soft());
+                        }
+                        painter.circle_filled(rect.center(), 9.5, color32);
+                        if selected {
+                            painter.circle_stroke(
+                                rect.center(),
+                                12.5,
+                                Stroke::new(1.8, color32),
+                            );
+                        }
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::accesskit::Role::Button,
+                                true,
+                                selected,
+                                color,
+                            )
+                        });
+                        let response = response.accessible_name(color.to_string());
+                        if response.clicked() {
                             form.color = color.to_string();
                         }
                     }
                 });
+                ui.add_space(10.0);
                 ui.checkbox(&mut form.pinned, "置顶项目");
                 if form.id.is_some() {
                     ui.checkbox(&mut form.archived, "归档项目（不在侧栏显示，可随时恢复）");
                 }
                 if !form.error.is_empty() {
+                    ui.add_space(6.0);
                     ui.colored_label(theme::danger(), &form.error);
                 }
-                ui.add_space(6.0);
-                ui.separator();
+                ui.add_space(10.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("保存").color(Color32::WHITE)).fill(theme::primary()))
+                    if editing_id.is_some() {
+                        if ui_kit::button(
+                            ui,
+                            "删除项目",
+                            Some(Icon::Trash2),
+                            ButtonVariant::GhostDanger,
+                            ButtonSize::Sm,
+                        )
                         .clicked()
-                    {
-                        submit = true;
+                        {
+                            delete = true;
+                        }
                     }
-                    if ui.button("取消").clicked() {
-                        keep = false;
-                    }
-                    if let Some(_) = &editing_id {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new("删除项目").fill(theme::danger_soft()))
-                                .clicked()
-                            {
-                                delete = true;
-                            }
-                        });
-                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::button(
+                            ui,
+                            "保存",
+                            None,
+                            ButtonVariant::Primary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            submit = true;
+                        }
+                        if ui_kit::button(
+                            ui,
+                            "取消",
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            keep = false;
+                        }
+                    });
                 });
             });
 
@@ -3325,31 +3411,61 @@ impl MainUi {
         let modal = egui::Modal::new(Id::unique("tm_search_modal"))
             .frame(modal_frame())
             .show(ctx, |ui| {
-                ui.set_width(560.0);
-                ui.heading("搜索任务");
-                let resp = ui.add(
-                    TextEdit::singleline(&mut query)
-                        .id(Id::unique("tm_search_input"))
-                        .hint_text("搜索标题、内容、客户、备注或项目名…")
-                        .desired_width(f32::INFINITY),
+                ui.set_width(600.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("搜索任务")
+                            .font(ui_kit::display(23.0))
+                            .color(theme::fg()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::button(
+                            ui,
+                            "关闭",
+                            Some(Icon::X),
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                let resp = ui_kit::text_input(
+                    ui,
+                    Id::unique("tm_search_input"),
+                    &mut query,
+                    "搜索标题、内容、客户、备注或项目名…",
+                    f32::INFINITY,
                 );
                 if focus {
                     resp.request_focus();
                 }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 if query.trim().is_empty() {
-                    ui.label(RichText::new("输入关键词开始搜索").size(12.0).color(theme::muted()));
+                    ui.label(
+                        RichText::new("输入关键词开始搜索")
+                            .size(12.5)
+                            .color(theme::muted()),
+                    );
                 } else if results.is_empty() {
-                    ui.label(RichText::new("没有找到匹配任务").size(12.0).color(theme::muted()));
+                    ui.label(
+                        RichText::new("没有找到匹配任务")
+                            .size(12.5)
+                            .color(theme::muted()),
+                    );
                 } else {
                     ui.label(
                         RichText::new(format!("找到 {} 个任务", results.len()))
-                            .size(11.0)
+                            .size(11.5)
                             .color(theme::muted()),
                     );
+                    ui.add_space(4.0);
                     ScrollArea::vertical()
                         .max_height(380.0)
-                        .auto_shrink([false; 2])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             for task in &results {
                                 let project_name = task
@@ -3363,38 +3479,52 @@ impl MainUi {
                                     })
                                     .map(|p| p.name.clone());
                                 ui.push_id(task.id.clone(), |ui| {
-                                    ui.horizontal(|ui| {
-                                        if ui
-                                            .add(
-                                                egui::Label::new(
-                                                    RichText::new(&task.title)
-                                                        .size(14.0)
-                                                        .strong().family(crate::ui_kit::bold_family())
-                                                        .color(theme::fg()),
-                                                )
-                                                .sense(Sense::click()),
-                                            )
-                                            .clicked()
-                                        {
-                                            open_id = Some(task.id.clone());
-                                        }
-                                        let (fg, bg) = status_badge_colors(task.status);
-                                        badge(ui, task.status.label(), fg, bg);
-                                        if let Some(name) = project_name {
-                                            badge(ui, &name, theme::muted(), theme::surface_soft());
-                                        }
-                                    });
+                                    Frame::new()
+                                        .fill(theme::surface())
+                                        .stroke(Stroke::new(1.0, theme::border()))
+                                        .corner_radius(12.0)
+                                        .inner_margin(Margin::symmetric(12, 9))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Label::new(
+                                                            RichText::new(&task.title)
+                                                                .size(13.5)
+                                                                .family(ui_kit::medium_family())
+                                                                .color(theme::fg()),
+                                                        )
+                                                        .sense(Sense::click()),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    open_id = Some(task.id.clone());
+                                                }
+                                                let (fg, bg) = status_badge_colors(task.status);
+                                                badge(ui, task.status.label(), fg, bg);
+                                                if let Some(name) = project_name {
+                                                    badge(
+                                                        ui,
+                                                        &name,
+                                                        theme::muted(),
+                                                        theme::surface_soft(),
+                                                    );
+                                                }
+                                            });
+                                        });
                                 });
+                                ui.add_space(6.0);
                             }
                         });
                 }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("关闭").clicked() {
-                        close = true;
-                    }
-                });
+                ui.add_space(8.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("按 Esc 关闭")
+                        .size(11.5)
+                        .color(theme::faint()),
+                );
             });
 
         if query != self.search_query {
@@ -3423,10 +3553,10 @@ impl MainUi {
             return;
         };
         let text = toast.text.clone();
-        let bg = match toast.tone {
-            ToastTone::Success => Color32::from_rgb(0x0f, 0x76, 0x6e),
-            ToastTone::Error => Color32::from_rgb(0xb9, 0x1c, 0x1c),
-            ToastTone::Info => Color32::from_rgb(0x1e, 0x29, 0x3b),
+        let (bg, fg) = match toast.tone {
+            ToastTone::Success => (theme::primary(), theme::primary_fg()),
+            ToastTone::Error => (theme::danger(), theme::danger_fg()),
+            ToastTone::Info => (theme::fg(), theme::surface()),
         };
         let has_undo = !self.undo_tokens.is_empty();
         let mut undo_clicked = false;
@@ -3436,12 +3566,28 @@ impl MainUi {
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(bg)
-                    .corner_radius(10.0)
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .corner_radius(14.0)
+                    .shadow(ui_kit::shadow_strong())
+                    .inner_margin(Margin::symmetric(16, 11))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&text).size(13.0).color(Color32::WHITE));
-                            if has_undo && ui.button("撤销").clicked() {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.label(
+                                RichText::new(&text)
+                                    .size(13.0)
+                                    .family(ui_kit::medium_family())
+                                    .color(fg),
+                            );
+                            if has_undo
+                                && ui_kit::button(
+                                    ui,
+                                    "撤销",
+                                    None,
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Xs,
+                                )
+                                .clicked()
+                            {
                                 undo_clicked = true;
                             }
                         });
@@ -3496,21 +3642,21 @@ fn new_project_form(project: Option<&Project>) -> ProjectForm {
 
 fn project_badge_item(ui: &mut Ui, project: &Project) {
     let label = project.name.clone();
-    let font_id = ui_kit::font(11.0);
+    let font_id = ui_kit::font(11.5);
     let text_w = ui_kit::measure_text(ui, &label, font_id.clone()).x;
     let width = (text_w + 30.0).min(220.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 10.0, theme::surface_soft());
+    painter.rect_filled(rect, 11.0, theme::surface_soft());
     painter.rect_stroke(
         rect,
-        10.0,
+        11.0,
         Stroke::new(1.0, theme::border()),
         StrokeKind::Inside,
     );
     painter.circle_filled(
         Pos2::new(rect.left() + 12.0, rect.center().y),
-        4.0,
+        3.8,
         parse_color(&project.color),
     );
     let galley = ui_kit::layout_job_single_or_wrapped(
@@ -3534,15 +3680,15 @@ fn project_badge_item(ui: &mut Ui, project: &Project) {
 
 fn client_badge_item(ui: &mut Ui, client: &str) {
     let label = truncate_chars(client, 18);
-    let font_id = ui_kit::font(11.0);
+    let font_id = ui_kit::font(11.5);
     let text_w = ui_kit::measure_text(ui, &label, font_id.clone()).x;
     let width = (text_w + 32.0).min(260.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 10.0, theme::surface_soft());
+    painter.rect_filled(rect, 11.0, theme::surface_soft());
     let icon_rect = Rect::from_center_size(
         Pos2::new(rect.left() + 13.0, rect.center().y),
-        Vec2::splat(12.0),
+        Vec2::splat(13.0),
     );
     ui_kit::paint_icon(painter, Icon::UserRound, icon_rect, theme::muted(), 1.25);
     painter.text(
@@ -3559,12 +3705,17 @@ fn client_badge_item(ui: &mut Ui, client: &str) {
 
 fn detail_section_header(ui: &mut Ui, icon: Option<Icon>, label: &str) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 7.0;
         if let Some(icon) = icon {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-            ui_kit::paint_icon(ui.painter(), icon, rect, theme::muted(), 1.3);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+            ui_kit::paint_icon(ui.painter(), icon, rect, theme::primary(), 1.4);
         }
-        ui_kit::text(ui, label, 11.0, true, theme::muted());
+        ui.label(
+            RichText::new(label)
+                .size(14.0)
+                .family(ui_kit::bold_family())
+                .color(theme::fg()),
+        );
     });
 }
 
@@ -3575,6 +3726,7 @@ fn detail_repeat_card(ui: &mut Ui, rule: RepeatRule) {
         .corner_radius(12.0)
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
@@ -3605,6 +3757,7 @@ fn detail_snooze_card(
         .corner_radius(12.0)
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
@@ -3681,145 +3834,32 @@ fn view_icon(view: TaskView) -> Icon {
     }
 }
 
-fn amber_bg() -> Color32 {
-    if theme::dark() {
-        Color32::from_rgba_unmultiplied(251, 191, 36, 26)
-    } else {
-        Color32::from_rgb(0xff, 0xfb, 0xeb)
-    }
-}
-
-fn amber_border() -> Color32 {
-    if theme::dark() {
-        Color32::from_rgba_unmultiplied(251, 191, 36, 51)
-    } else {
-        Color32::from_rgb(0xfd, 0xe6, 0x8a)
-    }
-}
-
-fn amber_text() -> Color32 {
-    if theme::dark() {
-        Color32::from_rgb(0xfc, 0xd3, 0x4d)
-    } else {
-        Color32::from_rgb(0x92, 0x40, 0x0e)
-    }
-}
-
 fn status_palette(status: TaskStatus) -> (Color32, Color32, Color32, Color32) {
-    let dot = match status {
-        TaskStatus::Todo => Color32::from_rgb(0x94, 0xa3, 0xb8),
-        TaskStatus::InProgress => Color32::from_rgb(0xf5, 0x9e, 0x0b),
-        TaskStatus::Suspended => Color32::from_rgb(0x8b, 0x5c, 0xf6),
-        TaskStatus::Done => Color32::from_rgb(0x10, 0xb9, 0x81),
-    };
-    if theme::dark() {
-        let (fg, bg, border) = match status {
-            TaskStatus::Todo => (
-                Color32::from_rgb(0xcb, 0xd5, 0xe1),
-                Color32::from_rgba_unmultiplied(100, 116, 139, 38),
-                Color32::from_rgba_unmultiplied(100, 116, 139, 51),
-            ),
-            TaskStatus::InProgress => (
-                Color32::from_rgb(0xfc, 0xd3, 0x4d),
-                Color32::from_rgba_unmultiplied(251, 191, 36, 26),
-                Color32::from_rgba_unmultiplied(251, 191, 36, 51),
-            ),
-            TaskStatus::Suspended => (
-                Color32::from_rgb(0xc4, 0xb5, 0xfd),
-                Color32::from_rgba_unmultiplied(167, 139, 250, 26),
-                Color32::from_rgba_unmultiplied(167, 139, 250, 51),
-            ),
-            TaskStatus::Done => (
-                Color32::from_rgb(0x6e, 0xe7, 0xb7),
-                Color32::from_rgba_unmultiplied(52, 211, 153, 26),
-                Color32::from_rgba_unmultiplied(52, 211, 153, 51),
-            ),
-        };
-        (dot, fg, bg, border)
-    } else {
-        let (fg, bg, border) = match status {
-            TaskStatus::Todo => (
-                Color32::from_rgb(0x47, 0x55, 0x69),
-                Color32::from_rgb(0xf1, 0xf5, 0xf9),
-                Color32::from_rgb(0xe2, 0xe8, 0xf0),
-            ),
-            TaskStatus::InProgress => (
-                Color32::from_rgb(0xb4, 0x53, 0x09),
-                Color32::from_rgb(0xff, 0xfb, 0xeb),
-                Color32::from_rgb(0xfd, 0xe6, 0x8a),
-            ),
-            TaskStatus::Suspended => (
-                Color32::from_rgb(0x6d, 0x28, 0xd9),
-                Color32::from_rgb(0xf5, 0xf3, 0xff),
-                Color32::from_rgb(0xdd, 0xd6, 0xfe),
-            ),
-            TaskStatus::Done => (
-                Color32::from_rgb(0x04, 0x78, 0x57),
-                Color32::from_rgb(0xec, 0xfd, 0xf5),
-                Color32::from_rgb(0xa7, 0xf3, 0xd0),
-            ),
-        };
-        (dot, fg, bg, border)
-    }
+    let t = theme::tone(status_tone(status));
+    (t.dot, t.fg, t.bg, t.border)
 }
 
 fn due_palette(tone: DueTone) -> (Color32, Color32, Option<Color32>, Icon) {
-    if theme::dark() {
-        match tone {
-            DueTone::Overdue => (
-                Color32::from_rgb(0xfc, 0xa5, 0xa5),
-                Color32::from_rgba_unmultiplied(239, 68, 68, 26),
-                Some(Color32::from_rgba_unmultiplied(239, 68, 68, 51)),
-                Icon::AlertTriangle,
-            ),
-            DueTone::Today => (
-                Color32::from_rgb(0xfc, 0xd3, 0x4d),
-                Color32::from_rgba_unmultiplied(251, 191, 36, 26),
-                Some(Color32::from_rgba_unmultiplied(251, 191, 36, 51)),
-                Icon::CalendarDays,
-            ),
-            DueTone::Soon => (
-                Color32::from_rgb(0x7d, 0xd3, 0xfc),
-                Color32::from_rgba_unmultiplied(56, 189, 248, 26),
-                Some(Color32::from_rgba_unmultiplied(56, 189, 248, 51)),
-                Icon::CalendarDays,
-            ),
-            DueTone::Normal => (
-                theme::muted(),
-                theme::surface_soft(),
-                Some(theme::border()),
-                Icon::CalendarDays,
-            ),
-            DueTone::None => (theme::muted(), Color32::TRANSPARENT, None, Icon::Clock),
+    match tone {
+        DueTone::Overdue => {
+            let t = theme::tone(theme::Tone::Danger);
+            (t.fg, t.bg, Some(t.border), Icon::AlertTriangle)
         }
-    } else {
-        match tone {
-            DueTone::Overdue => (
-                Color32::from_rgb(0xb9, 0x1c, 0x1c),
-                Color32::from_rgb(0xfe, 0xf2, 0xf2),
-                Some(Color32::from_rgb(0xfe, 0xca, 0xca)),
-                Icon::AlertTriangle,
-            ),
-            DueTone::Today => (
-                Color32::from_rgb(0xb4, 0x53, 0x09),
-                Color32::from_rgb(0xff, 0xfb, 0xeb),
-                Some(Color32::from_rgb(0xfd, 0xe6, 0x8a)),
-                Icon::CalendarDays,
-            ),
-            DueTone::Soon => (
-                Color32::from_rgb(0x03, 0x69, 0xa1),
-                Color32::from_rgb(0xf0, 0xf9, 0xff),
-                Some(Color32::from_rgb(0xba, 0xe6, 0xfd)),
-                Icon::CalendarDays,
-            ),
-            DueTone::Normal => (
-                theme::muted(),
-                theme::surface_soft(),
-                Some(theme::border()),
-                Icon::CalendarDays,
-            ),
-            DueTone::None => (theme::muted(), Color32::TRANSPARENT, None, Icon::Clock),
+        DueTone::Today => {
+            let t = theme::tone(theme::Tone::Warning);
+            (t.fg, t.bg, Some(t.border), Icon::CalendarDays)
         }
+        DueTone::Soon => {
+            let t = theme::tone(theme::Tone::Info);
+            (t.fg, t.bg, Some(t.border), Icon::CalendarDays)
+        }
+        DueTone::Normal => (
+            theme::muted(),
+            theme::surface_soft(),
+            Some(theme::border()),
+            Icon::CalendarDays,
+        ),
+        DueTone::None => (theme::muted(), Color32::TRANSPARENT, None, Icon::Clock),
     }
 }
 
@@ -3830,31 +3870,29 @@ fn paint_count_badge(
     active: bool,
 ) -> f32 {
     let text = count.to_string();
+    let font_id = ui_kit::medium(10.5);
     let tw = painter
-        .layout_no_wrap(text.clone(), ui_kit::bold(10.0), Color32::WHITE)
+        .layout_no_wrap(text.clone(), font_id.clone(), Color32::WHITE)
         .size()
         .x;
-    let w = (tw + 12.0).max(20.0);
+    let w = if active { (tw + 13.0).max(20.0) } else { tw + 4.0 };
     let rect = Rect::from_center_size(
         Pos2::new(right_center.x - w * 0.5, right_center.y),
-        Vec2::new(w, 18.0),
+        Vec2::new(w, 19.0),
     );
-    let bg = if active {
-        theme::primary()
-    } else {
-        theme::surface_hover()
-    };
     let fg = if active {
+        painter.rect_filled(rect, 9.5, theme::primary());
         theme::primary_fg()
-    } else {
+    } else if count > 0 {
         theme::muted()
+    } else {
+        theme::faint()
     };
-    painter.rect_filled(rect, 9.0, bg);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         text,
-        ui_kit::bold(10.0),
+        font_id,
         fg,
     );
     w
@@ -3870,20 +3908,19 @@ fn sidebar_nav_item(
     dot: Option<Color32>,
     pinned: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::click());
     let hovered = response.hovered();
     let painter = ui.painter();
     if active {
-        painter.add(ui_kit::shadow_soft().as_shape(rect, 12.0));
-        painter.rect_filled(rect, 12.0, theme::surface());
+        painter.rect_filled(rect, 11.0, theme::primary_soft());
         painter.rect_stroke(
             rect,
-            12.0,
-            Stroke::new(1.0, theme::border()),
+            11.0,
+            Stroke::new(1.0, ui_kit::fade(theme::primary(), 0.16)),
             StrokeKind::Inside,
         );
     } else if hovered {
-        painter.rect_filled(rect, 12.0, theme::surface());
+        painter.rect_filled(rect, 11.0, theme::surface());
     }
     let text_color = if active {
         theme::primary()
@@ -3894,31 +3931,41 @@ fn sidebar_nav_item(
     };
     let icon_color = if active {
         theme::primary()
+    } else if hovered {
+        theme::fg()
     } else {
         theme::muted()
     };
     let label_x;
     if let Some(color) = dot {
-        painter.circle_filled(Pos2::new(rect.left() + 17.0, rect.center().y), 5.0, color);
-        label_x = rect.left() + 32.0;
+        painter.circle_filled(Pos2::new(rect.left() + 20.0, rect.center().y), 4.5, color);
+        label_x = rect.left() + 34.0;
     } else if let Some(icon) = icon {
         let icon_rect = Rect::from_center_size(
-            Pos2::new(rect.left() + 20.0, rect.center().y),
-            Vec2::splat(16.0),
+            Pos2::new(rect.left() + 23.0, rect.center().y),
+            Vec2::splat(17.0),
         );
-        ui_kit::paint_icon(painter, icon, icon_rect, icon_color, 1.45);
-        label_x = rect.left() + 38.0;
+        if active {
+            ui_kit::paint_icon_fill(painter, icon, icon_rect, icon_color);
+        } else {
+            ui_kit::paint_icon(painter, icon, icon_rect, icon_color, 1.4);
+        }
+        label_x = rect.left() + 42.0;
     } else {
-        label_x = rect.left() + 12.0;
+        label_x = rect.left() + 14.0;
     }
     painter.text(
         Pos2::new(label_x, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        ui_kit::font(13.0),
+        if active {
+            ui_kit::medium(13.5)
+        } else {
+            ui_kit::font(13.5)
+        },
         text_color,
     );
-    let mut right = rect.right() - 10.0;
+    let mut right = rect.right() - 12.0;
     if let Some(count) = count {
         let w = paint_count_badge(painter, Pos2::new(right, rect.center().y), count, active);
         right -= w + 4.0;
@@ -3926,7 +3973,7 @@ fn sidebar_nav_item(
     if pinned {
         let pin_rect = Rect::from_center_size(
             Pos2::new(right - 6.0, rect.center().y),
-            Vec2::splat(12.0),
+            Vec2::splat(13.0),
         );
         ui_kit::paint_icon(painter, Icon::Pin, pin_rect, theme::primary(), 1.2);
     }
@@ -3946,7 +3993,7 @@ fn sidebar_project_row(
     active: bool,
     archived: bool,
 ) -> (bool, bool) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
     let edit_rect = Rect::from_min_size(
         Pos2::new(rect.right() - 34.0, rect.center().y - 14.0),
         Vec2::splat(28.0),
@@ -3959,33 +4006,32 @@ fn sidebar_project_row(
     let hovered = response.hovered() || edit_response.hovered();
     let painter = ui.painter();
     if active {
-        painter.add(ui_kit::shadow_soft().as_shape(rect, 12.0));
-        painter.rect_filled(rect, 12.0, theme::surface());
+        painter.rect_filled(rect, 11.0, theme::primary_soft());
         painter.rect_stroke(
             rect,
-            12.0,
-            Stroke::new(1.0, theme::border()),
+            11.0,
+            Stroke::new(1.0, ui_kit::fade(theme::primary(), 0.16)),
             StrokeKind::Inside,
         );
     } else if hovered {
-        painter.rect_filled(rect, 12.0, theme::surface());
+        painter.rect_filled(rect, 11.0, theme::surface());
     }
     let text_color = if archived {
-        ui_kit::fade(theme::muted(), 0.8)
+        ui_kit::fade(theme::muted(), 0.78)
     } else if active {
-        theme::primary()
+        theme::fg()
     } else if hovered {
         theme::fg()
     } else {
         theme::muted()
     };
     let dot_color = if archived {
-        ui_kit::fade(parse_color(&project.color), 0.6)
+        ui_kit::fade(parse_color(&project.color), 0.55)
     } else {
         parse_color(&project.color)
     };
-    painter.circle_filled(Pos2::new(rect.left() + 17.0, rect.center().y), 5.0, dot_color);
-    let label_x = rect.left() + 32.0;
+    painter.circle_filled(Pos2::new(rect.left() + 20.0, rect.center().y), 4.5, dot_color);
+    let label_x = rect.left() + 34.0;
     let reserve_right = if archived { 38.0 } else { 34.0 };
     let mut right = rect.right() - reserve_right;
     if !archived {
@@ -3995,7 +4041,7 @@ fn sidebar_project_row(
         if project.pinned {
             let pin_rect = Rect::from_center_size(
                 Pos2::new(right - 6.0, rect.center().y),
-                Vec2::splat(12.0),
+                Vec2::splat(13.0),
             );
             ui_kit::paint_icon(painter, Icon::Pin, pin_rect, theme::primary(), 1.2);
             right -= 16.0;
@@ -4008,7 +4054,11 @@ fn sidebar_project_row(
     let galley = ui_kit::layout_job_single_or_wrapped(
         ui,
         &project.name,
-        ui_kit::font(if archived { 12.0 } else { 13.0 }),
+        if active || archived {
+            ui_kit::font(if archived { 12.5 } else { 13.5 })
+        } else {
+            ui_kit::font(13.5)
+        },
         text_color,
         max_text_w,
         1,
@@ -4123,73 +4173,6 @@ fn sidebar_archive_toggle(ui: &mut Ui, width: f32, label: &str) -> egui::Respons
     response.accessible_name(label.to_string())
 }
 
-fn warning_box_button(
-    ui: &mut Ui,
-    width: f32,
-    label: &str,
-    clickable: bool,
-) -> egui::Response {
-    let font_id = ui_kit::font(11.0);
-    let galley = ui_kit::layout_job_single_or_wrapped(
-        ui,
-        label,
-        font_id,
-        amber_text(),
-        (width - 102.0).max(40.0),
-        4,
-        Some(16.0),
-    );
-    let height = (galley.size().y + 16.0).max(40.0);
-    let sense = if clickable {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
-    let hovered = clickable && response.hovered();
-    let bg = if theme::dark() {
-        Color32::from_rgba_unmultiplied(251, 191, 36, if hovered { 38 } else { 26 })
-    } else if hovered {
-        Color32::from_rgb(0xfe, 0xf3, 0xc7)
-    } else {
-        Color32::from_rgb(0xff, 0xfb, 0xeb)
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, 12.0, bg);
-    painter.rect_stroke(
-        rect,
-        12.0,
-        Stroke::new(1.0, amber_border()),
-        StrokeKind::Inside,
-    );
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 19.0, rect.top() + 8.0 + galley.size().y * 0.5),
-        Vec2::splat(14.0),
-    );
-    ui_kit::paint_icon(painter, Icon::Sparkles, icon_rect, amber_text(), 1.3);
-    painter.galley(
-        Pos2::new(rect.left() + 34.0, rect.top() + (height - galley.size().y) * 0.5),
-        galley,
-        amber_text(),
-    );
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let role = if clickable {
-        egui::accesskit::Role::Button
-    } else {
-        egui::accesskit::Role::Label
-    };
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(role, true, label)
-    });
-    if clickable {
-        response.accessible_name(label.to_string())
-    } else {
-        response
-    }
-}
-
 fn draw_task_card(
     ui: &mut Ui,
     task: &Task,
@@ -4200,9 +4183,9 @@ fn draw_task_card(
     let mut event: Option<CardEvent> = None;
     let width = ui.available_width();
     let inner_left = 20.0_f32;
-    let inner_right = 16.0_f32;
-    let inner_top = 16.0_f32;
-    let inner_bottom = 16.0_f32;
+    let inner_right = 20.0_f32;
+    let inner_top = 18.0_f32;
+    let inner_bottom = 18.0_f32;
     let inner_width = (width - inner_left - inner_right).max(40.0);
     let actions = actions_for(task.status);
     let show_actions = !selection_mode;
@@ -4239,9 +4222,9 @@ fn draw_task_card(
     let left_width = (inner_width - actions_width - gap_between).max(80.0);
 
     let title_font = if task.status == TaskStatus::Done {
-        ui_kit::bold(15.0)
+        ui_kit::bold(15.5)
     } else {
-        ui_kit::bold(15.0)
+        ui_kit::bold(15.5)
     };
     let title_color = if task.status == TaskStatus::Done {
         theme::muted()
@@ -4251,7 +4234,7 @@ fn draw_task_card(
     let checkbox_w = if selection_mode { 28.0 } else { 0.0 };
     let project_pill_w = project
         .map(|project| {
-            ui_kit::measure_text(ui, &project.name, ui_kit::font(11.0)).x + 30.0
+            ui_kit::measure_text(ui, &project.name, ui_kit::font(12.0)).x + 20.0
         })
         .unwrap_or(0.0);
     let client_text = task
@@ -4261,7 +4244,7 @@ fn draw_task_card(
     let client_w = client_text
         .map(|value| {
             let shown = truncate_chars(value, 16);
-            ui_kit::measure_text(ui, &shown, ui_kit::font(11.0)).x + 32.0
+            ui_kit::measure_text(ui, &shown, ui_kit::font(12.0)).x + 20.0
         })
         .unwrap_or(0.0);
     let gaps_inline = 8.0 * ((project.is_some() as u8 + client_text.is_some() as u8) as f32);
@@ -4313,7 +4296,7 @@ fn draw_task_card(
     };
 
     // Measure badges to wrap into rows.
-    let badge_font = ui_kit::font(11.0);
+    let badge_font = ui_kit::font(11.5);
     let mut badge_items: Vec<(String, Option<Icon>, Color32, Color32, Option<Color32>, Option<Color32>)> = Vec::new();
     badge_items.push((
         task.status.label().to_string(),
@@ -4348,11 +4331,16 @@ fn draw_task_card(
     let mut current_row: Vec<usize> = Vec::new();
     let mut current_w = 0.0_f32;
     let mut badge_widths = Vec::new();
-    for (label, icon, ..) in &badge_items {
+    for (label, icon, _fg, _bg, _border, dot) in &badge_items {
         let tw = ui_kit::measure_text(ui, label, badge_font.clone()).x;
-        let iw = if icon.is_some() { 12.0 } else { 0.0 };
-        let gap = if icon.is_some() && !label.is_empty() { 4.0 } else { 0.0 };
-        badge_widths.push(16.0 + tw + iw + gap);
+        if dot.is_some() {
+            badge_widths.push(30.0 + tw);
+        } else if icon.is_some() {
+            let gap = if label.is_empty() { 0.0 } else { 4.0 };
+            badge_widths.push(16.0 + tw + 12.0 + gap);
+        } else {
+            badge_widths.push(16.0 + tw);
+        }
     }
     for (index, width_item) in badge_widths.iter().enumerate() {
         let extra = if current_row.is_empty() { 0.0 } else { 8.0 };
@@ -4392,7 +4380,7 @@ fn draw_task_card(
     let badge_total_h = badge_with_time.len() as f32 * badge_row_h
         + badge_with_time.len().saturating_sub(1) as f32 * badge_row_gap;
 
-    let title_row_h = 24.0_f32;
+    let title_row_h = 26.0_f32;
     let content_h = content_galley
         .as_ref()
         .map(|galley| 6.0 + galley.size().y)
@@ -4407,7 +4395,7 @@ fn draw_task_card(
         hovered,
         0.2,
     );
-    let draw_rect = card_rect.translate(Vec2::new(0.0, -0.5 * hover_t));
+    let draw_rect = card_rect.translate(Vec2::new(0.0, -1.0 * hover_t));
     let border_color = if selected {
         theme::primary()
     } else if hovered {
@@ -4416,19 +4404,14 @@ fn draw_task_card(
         theme::border()
     };
     let fill = if task.status == TaskStatus::Done {
-        ui_kit::fade(theme::surface(), 1.0)
+        theme::surface_soft()
     } else {
         theme::surface()
     };
     let painter = ui.painter().clone();
-    painter.add(
-        if hovered {
-            ui_kit::shadow_strong()
-        } else {
-            ui_kit::shadow_soft()
-        }
-        .as_shape(draw_rect, 16.0),
-    );
+    if hovered {
+        painter.add(ui_kit::shadow_soft().as_shape(draw_rect, 16.0));
+    }
     painter.rect_filled(draw_rect, 16.0, fill);
     if selected {
         painter.rect_stroke(
@@ -4445,17 +4428,12 @@ fn draw_task_card(
         StrokeKind::Inside,
     );
     // status accent bar
-    let accent = match task.status {
-        TaskStatus::Todo => Color32::from_rgb(0xcb, 0xd5, 0xe1),
-        TaskStatus::InProgress => Color32::from_rgb(0xfb, 0xbf, 0x24),
-        TaskStatus::Suspended => Color32::from_rgb(0xa7, 0x8b, 0xfa),
-        TaskStatus::Done => Color32::from_rgb(0x34, 0xd3, 0x99),
-    };
+    let accent = theme::tone(status_tone(task.status)).dot;
     let accent_rect = Rect::from_min_max(
-        Pos2::new(draw_rect.left(), draw_rect.top() + 1.0),
-        Pos2::new(draw_rect.left() + 4.0, draw_rect.bottom() - 1.0),
+        Pos2::new(draw_rect.left() + 0.5, draw_rect.top() + 16.0),
+        Pos2::new(draw_rect.left() + 3.5, draw_rect.bottom() - 16.0),
     );
-    painter.rect_filled(accent_rect, 0.0, accent);
+    painter.rect_filled(accent_rect, 1.5, ui_kit::fade(accent, 0.82));
 
     let inner_left_x = draw_rect.left() + inner_left;
     let inner_top_y = draw_rect.top() + inner_top;
@@ -4523,7 +4501,7 @@ fn draw_task_card(
     }
     let title_rect = Rect::from_min_size(
         Pos2::new(title_x, inner_top_y),
-        Vec2::new(title_galley.size().x.max(24.0), 24.0),
+        Vec2::new(title_galley.size().x.max(24.0), 26.0),
     );
     let title_response = ui.interact(
         title_rect,
@@ -4531,51 +4509,44 @@ fn draw_task_card(
         Sense::click(),
     );
     painter.galley(
-        Pos2::new(title_x, inner_top_y + (24.0 - title_galley.size().y) * 0.5),
+        Pos2::new(title_x, inner_top_y + (26.0 - title_galley.size().y) * 0.5),
         title_galley.clone(),
         title_color,
     );
     if task.status == TaskStatus::Done {
-        let strike_y = inner_top_y + 12.0 + 1.0;
+        let strike_y = inner_top_y + 13.0 + 1.0;
         painter.hline(
             title_x..=(title_x + title_galley.size().x),
             strike_y,
-            Stroke::new(1.0, theme::muted()),
+            Stroke::new(1.0, theme::faint()),
         );
     }
     title_response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &task.title)
     });
     let title_response = title_response.accessible_name(task.title.clone());
-    let mut click_within_x = cursor_x + title_galley.size().x + 8.0;
+    let mut click_within_x = cursor_x + title_galley.size().x + 10.0;
     if let Some(project) = project {
-        let label_w = ui_kit::measure_text(ui, &project.name, ui_kit::font(11.0)).x;
-        let pill_w = (label_w + 30.0).min(220.0);
-        let row_y = inner_top_y + 2.0;
+        let label_w = ui_kit::measure_text(ui, &project.name, ui_kit::font(12.0)).x;
+        let pill_w = (label_w + 20.0).min(220.0);
+        let row_y = inner_top_y + 3.0;
         let pill_rect = Rect::from_min_size(Pos2::new(click_within_x, row_y), Vec2::new(pill_w, 20.0));
-        painter.rect_filled(pill_rect, 10.0, theme::surface_soft());
-        painter.rect_stroke(
-            pill_rect,
-            10.0,
-            Stroke::new(1.0, theme::border()),
-            StrokeKind::Inside,
-        );
         painter.circle_filled(
-            Pos2::new(pill_rect.left() + 12.0, pill_rect.center().y),
-            4.0,
+            Pos2::new(pill_rect.left() + 4.5, pill_rect.center().y),
+            3.5,
             parse_color(&project.color),
         );
         let galley = ui_kit::layout_job_single_or_wrapped(
             ui,
             &project.name,
-            ui_kit::font(11.0),
+            ui_kit::font(12.0),
             theme::muted(),
-            (pill_w - 26.0).max(10.0),
+            (pill_w - 14.0).max(10.0),
             1,
             None,
         );
         painter.galley(
-            Pos2::new(pill_rect.left() + 20.0, pill_rect.center().y - galley.size().y * 0.5),
+            Pos2::new(pill_rect.left() + 13.0, pill_rect.center().y - galley.size().y * 0.5),
             galley,
             theme::muted(),
         );
@@ -4583,21 +4554,20 @@ fn draw_task_card(
     }
     if let Some(client) = client_text {
         let shown = truncate_chars(client, 16);
-        let label_w = ui_kit::measure_text(ui, &shown, ui_kit::font(11.0)).x;
-        let pill_w = label_w + 32.0;
-        let row_y = inner_top_y + 2.0;
+        let label_w = ui_kit::measure_text(ui, &shown, ui_kit::font(12.0)).x;
+        let pill_w = label_w + 20.0;
+        let row_y = inner_top_y + 3.0;
         let pill_rect = Rect::from_min_size(Pos2::new(click_within_x, row_y), Vec2::new(pill_w, 20.0));
-        painter.rect_filled(pill_rect, 10.0, theme::surface_soft());
         let icon_rect = Rect::from_center_size(
-            Pos2::new(pill_rect.left() + 13.0, pill_rect.center().y),
-            Vec2::splat(12.0),
+            Pos2::new(pill_rect.left() + 6.0, pill_rect.center().y),
+            Vec2::splat(13.0),
         );
         ui_kit::paint_icon(&painter, Icon::UserRound, icon_rect, theme::muted(), 1.25);
         painter.text(
-            Pos2::new(pill_rect.left() + 22.0, pill_rect.center().y),
+            Pos2::new(pill_rect.left() + 17.0, pill_rect.center().y),
             Align2::LEFT_CENTER,
             shown,
-            ui_kit::font(11.0),
+            ui_kit::font(12.0),
             theme::muted(),
         );
     }
@@ -4639,7 +4609,7 @@ fn draw_task_card(
                     fg,
                     bg,
                     border,
-                    11.0,
+                    11.5,
                     false,
                 );
             } else {

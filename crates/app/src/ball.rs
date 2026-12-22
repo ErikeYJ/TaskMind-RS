@@ -6,7 +6,7 @@ use eframe::egui::{
     self, Align2, Color32, Context, CursorIcon, FontId, PointerButton, Pos2, Rect, Shape, Stroke,
     StrokeKind, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
 };
-use eframe::egui::epaint::{CubicBezierShape, Shadow};
+use eframe::egui::epaint::Shadow;
 use taskmind_core::constants::{
     BALL_PANEL_GAP, BALL_PANEL_WIDTH, BALL_SNAP_DISTANCE, DEFAULT_BALL_SIZE, DOCKED_BALL_SCALE,
     EXPANDED_BALL_HEIGHT, EXPANDED_BALL_WIDTH, MAX_BALL_SIZE, MIN_BALL_SIZE,
@@ -1311,24 +1311,23 @@ impl BallState {
 
         // 阴影
         painter.circle_filled(
-            center + Vec2::new(0.0, 2.0),
+            center + Vec2::new(0.0, 3.0),
             display_inner / 2.0 + 1.0,
-            Color32::from_black_alpha(55),
+            Color32::from_black_alpha(64),
         );
-        // 渐变圆
+        // 渐变圆：松柏绿球体
         paint_gradient_circle(
             painter,
             center,
             display_inner / 2.0,
-            Color32::from_rgb(0x14, 0xb8, 0xa6),
-            Color32::from_rgb(0x0d, 0x94, 0x88),
-            Color32::from_rgb(0x05, 0x96, 0x69),
+            Color32::from_rgb(0x3e, 0x8f, 0x76),
+            Color32::from_rgb(0x1f, 0x6b, 0x58),
+            Color32::from_rgb(0x15, 0x4a, 0x3b),
         );
-        // border-white/30
         painter.circle_stroke(
             center,
             (display_inner / 2.0 - 0.5).max(0.0),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 77)),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 253, 248, 96)),
         );
 
         let icon_px = ball_icon_size(display_inner);
@@ -1357,21 +1356,21 @@ impl BallState {
                 Pos2::new(badge_right - badge_px, badge_top),
                 Vec2::splat(badge_px),
             );
-            painter.circle_filled(badge_rect.center(), badge_px / 2.0, Color32::WHITE);
+            painter.circle_filled(badge_rect.center(), badge_px / 2.0, theme::surface());
             painter.circle_filled(
                 badge_rect.center(),
                 (badge_px - 4.0) / 2.0,
-                Color32::from_rgb(0xfb, 0xbf, 0x24),
+                theme::accent(),
             );
-            let font = FontId::proportional(if docked { 9.0 } else { 10.0 });
+            let font = crate::ui_kit::medium(if docked { 9.0 } else { 10.0 });
             let text = count.min(3).to_string();
             let galley = painter.layout_no_wrap(
                 text,
                 font,
-                Color32::from_rgb(0x45, 0x1a, 0x03),
+                Color32::from_rgb(0x30, 0x20, 0x0c),
             );
             let text_pos = badge_rect.center() - galley.size() / 2.0;
-            painter.galley(text_pos, galley, Color32::from_rgb(0x45, 0x1a, 0x03));
+            painter.galley(text_pos, galley, Color32::from_rgb(0x30, 0x20, 0x0c));
         }
     }
 
@@ -1402,7 +1401,7 @@ impl BallState {
         );
         let fill = {
             let surface = theme::surface();
-            Color32::from_rgba_unmultiplied(surface.r(), surface.g(), surface.b(), 242)
+            Color32::from_rgba_unmultiplied(surface.r(), surface.g(), surface.b(), 250)
         };
         painter.rect_filled(rect, 16.0, fill);
         painter.rect_stroke(rect, 16.0, Stroke::new(1.0, border), StrokeKind::Inside);
@@ -1427,12 +1426,13 @@ impl BallState {
         let phase = (time * 1.0).fract();
         let ping_radius = 4.0 + 7.0 * phase;
         let ping_alpha = ((1.0 - phase) * 0.4 * 255.0) as u8;
+        let primary = theme::primary();
         painter.circle_filled(
             dot_center,
             ping_radius,
-            Color32::from_rgba_unmultiplied(0x2d, 0xd4, 0xbf, ping_alpha),
+            Color32::from_rgba_unmultiplied(primary.r(), primary.g(), primary.b(), ping_alpha),
         );
-        painter.circle_filled(dot_center, 4.0, Color32::from_rgb(0x14, 0xb8, 0xa6));
+        painter.circle_filled(dot_center, 4.0, theme::primary());
 
         // 标题
         let count = self.top_tasks.len();
@@ -1445,7 +1445,7 @@ impl BallState {
             Pos2::new(rect.left() + 31.0, header.center().y),
             Align2::LEFT_CENTER,
             title,
-            FontId::proportional(11.0),
+            crate::ui_kit::medium(11.5),
             theme::fg(),
         );
 
@@ -1466,28 +1466,18 @@ impl BallState {
                 body.center().x,
                 body.top() + 28.0 + panel_empty_circle_size() / 2.0,
             );
-            let circle_bg = if theme::dark() {
-                Color32::from_rgba_unmultiplied(52, 211, 153, 26)
-            } else {
-                Color32::from_rgb(0xec, 0xfd, 0xf5)
-            };
-            painter.circle_filled(circle_center, 20.0, circle_bg);
-            let check_color = if theme::dark() {
-                Color32::from_rgb(0x6e, 0xe7, 0xb7)
-            } else {
-                Color32::from_rgb(0x05, 0x96, 0x69)
-            };
+            painter.circle_filled(circle_center, 20.0, theme::primary_soft());
             draw_check_icon(
                 painter,
                 Rect::from_center_size(circle_center, Vec2::splat(20.0)),
-                check_color,
+                theme::primary(),
             );
             let title_y = circle_center.y + 20.0 + 8.0 + 8.0;
             painter.text(
                 Pos2::new(body.center().x, title_y),
                 Align2::CENTER_CENTER,
                 "暂无紧急任务",
-                FontId::proportional(12.0),
+                crate::ui_kit::medium(12.0),
                 theme::fg(),
             );
             let desc_y = title_y + 8.0 + 4.0 + 7.0;
@@ -1495,7 +1485,7 @@ impl BallState {
                 Pos2::new(body.center().x, desc_y),
                 Align2::CENTER_CENTER,
                 "有截止日期的未完成任务会出现在这里",
-                FontId::proportional(10.0),
+                crate::ui_kit::font(10.0),
                 theme::muted(),
             );
         } else {
@@ -1514,7 +1504,7 @@ impl BallState {
                 let title_x = row.left() + 26.0;
                 let chevron_reserve = 10.0 + 14.0 + 8.0;
                 let max_title_w = (row.width() - 26.0 - chevron_reserve).max(20.0);
-                let title_font = FontId::proportional(12.0);
+                let title_font = crate::ui_kit::medium(11.5);
                 let title_text = truncate_to_width(painter, &task.title, &title_font, max_title_w);
                 painter.text(
                     Pos2::new(title_x, row.top() + 10.0 + 9.0),
@@ -1532,7 +1522,7 @@ impl BallState {
                     Pos2::new(title_x, row.top() + 10.0 + 18.0 + 2.0 + 7.5),
                     Align2::LEFT_CENTER,
                     due.text,
-                    FontId::proportional(10.0),
+                    crate::ui_kit::font(10.0),
                     due_tone_color(due.tone),
                 );
                 if row_hovered {
@@ -1557,7 +1547,7 @@ impl BallState {
             Pos2::new(rect.left() + 14.0, footer.center().y),
             Align2::LEFT_CENTER,
             "拖动小球可移动 · 拖到屏幕边缘会自动缩小贴边",
-            FontId::proportional(9.0),
+            crate::ui_kit::font(9.5),
             theme::muted(),
         );
     }
@@ -1715,139 +1705,45 @@ pub(crate) fn paint_ball_preview(painter: &egui::Painter, center: Pos2, diameter
         painter,
         center,
         diameter / 2.0,
-        Color32::from_rgb(0x14, 0xb8, 0xa6),
-        Color32::from_rgb(0x0d, 0x94, 0x88),
-        Color32::from_rgb(0x05, 0x96, 0x69),
+        Color32::from_rgb(0x3e, 0x8f, 0x76),
+        Color32::from_rgb(0x1f, 0x6b, 0x58),
+        Color32::from_rgb(0x15, 0x4a, 0x3b),
     );
 }
 
 fn status_dot_color(status: TaskStatus) -> Color32 {
-    match status {
-        TaskStatus::Todo => Color32::from_rgb(0x94, 0xa3, 0xb8),
-        TaskStatus::InProgress => Color32::from_rgb(0xf5, 0x9e, 0x0b),
-        TaskStatus::Suspended => Color32::from_rgb(0x8b, 0x5c, 0xf6),
-        TaskStatus::Done => Color32::from_rgb(0x10, 0xb9, 0x81),
-    }
+    let tone = match status {
+        TaskStatus::Todo => theme::Tone::Neutral,
+        TaskStatus::InProgress => theme::Tone::Progress,
+        TaskStatus::Suspended => theme::Tone::Plum,
+        TaskStatus::Done => theme::Tone::Success,
+    };
+    theme::tone(tone).dot
 }
 
 fn due_tone_color(tone: DueTone) -> Color32 {
-    let dark = theme::dark();
     match tone {
-        DueTone::Overdue => {
-            if dark {
-                Color32::from_rgb(0xfc, 0xa5, 0xa5)
-            } else {
-                Color32::from_rgb(0xdc, 0x26, 0x26)
-            }
-        }
-        DueTone::Today => {
-            if dark {
-                Color32::from_rgb(0xfc, 0xd3, 0x4d)
-            } else {
-                Color32::from_rgb(0xd9, 0x77, 0x06)
-            }
-        }
-        DueTone::Soon => {
-            if dark {
-                Color32::from_rgb(0x7d, 0xd3, 0xfc)
-            } else {
-                Color32::from_rgb(0x02, 0x84, 0xc7)
-            }
-        }
+        DueTone::Overdue => theme::tone(theme::Tone::Danger).fg,
+        DueTone::Today => theme::tone(theme::Tone::Warning).fg,
+        DueTone::Soon => theme::tone(theme::Tone::Info).fg,
         DueTone::Normal | DueTone::None => theme::muted(),
     }
 }
 
-fn stroke_width_for_icon(rect: Rect) -> f32 {
-    (rect.width() * 2.0 / 24.0).max(1.4)
-}
-
 fn draw_check_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let p = |fx: f32, fy: f32| {
-        Pos2::new(
-            rect.left() + fx * rect.width(),
-            rect.top() + fy * rect.height(),
-        )
-    };
-    let stroke = Stroke::new(stroke_width_for_icon(rect), color);
-    let pts = vec![p(0.2, 0.53), p(0.42, 0.76), p(0.82, 0.26)];
-    painter.add(Shape::line(pts.clone(), stroke));
-    let cap = stroke.width / 2.0;
-    for point in [pts[0], pts[1], pts[2]] {
-        painter.circle_filled(point, cap, color);
-    }
+    crate::ui_kit::paint_icon(painter, crate::ui_kit::Icon::Check, rect, color, 1.5);
 }
 
 fn draw_chevron_right_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let p = |fx: f32, fy: f32| {
-        Pos2::new(
-            rect.left() + fx * rect.width(),
-            rect.top() + fy * rect.height(),
-        )
-    };
-    let stroke = Stroke::new(1.5, color);
-    let pts = vec![p(0.34, 0.22), p(0.68, 0.5), p(0.34, 0.78)];
-    painter.add(Shape::line(pts.clone(), stroke));
-    for point in pts {
-        painter.circle_filled(point, 0.75, color);
-    }
+    crate::ui_kit::paint_icon(painter, crate::ui_kit::Icon::ChevronRight, rect, color, 1.5);
 }
 
 fn draw_external_link_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let p = |fx: f32, fy: f32| {
-        Pos2::new(
-            rect.left() + fx * rect.width(),
-            rect.top() + fy * rect.height(),
-        )
-    };
-    let stroke = Stroke::new(1.5, color);
-    painter.add(Shape::line(vec![p(0.62, 0.14), p(0.86, 0.14), p(0.86, 0.38)], stroke));
-    painter.line_segment([p(0.42, 0.58), p(0.84, 0.16)], stroke);
-    painter.add(Shape::line(
-        vec![
-            p(0.74, 0.54),
-            p(0.74, 0.78),
-            p(0.22, 0.78),
-            p(0.22, 0.26),
-            p(0.42, 0.26),
-        ],
-        stroke,
-    ));
+    crate::ui_kit::paint_icon(painter, crate::ui_kit::Icon::ExternalLink, rect, color, 1.5);
 }
 
 fn draw_bell_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let p = |x: f32, y: f32| {
-        Pos2::new(
-            rect.left() + x / 24.0 * rect.width(),
-            rect.top() + y / 24.0 * rect.height(),
-        )
-    };
-    let stroke = Stroke::new(stroke_width_for_icon(rect), color);
-    let cubic = |points: [Pos2; 4]| {
-        CubicBezierShape::from_points_stroke(points, false, Color32::TRANSPARENT, stroke)
-    };
-    // 钟罩顶部圆弧
-    painter.add(cubic([p(6.0, 8.0), p(6.0, 4.4), p(8.6, 2.0), p(12.0, 2.0)]));
-    painter.add(cubic([p(12.0, 2.0), p(15.4, 2.0), p(18.0, 4.4), p(18.0, 8.0)]));
-    // 右侧向下外扩
-    painter.add(cubic([p(18.0, 8.0), p(18.0, 14.2), p(21.0, 16.0), p(21.0, 17.0)]));
-    // 底部横线
-    painter.line_segment([p(21.0, 17.0), p(3.0, 17.0)], stroke);
-    // 左侧向上收拢
-    painter.add(cubic([p(3.0, 17.0), p(3.0, 16.0), p(6.0, 14.2), p(6.0, 8.0)]));
-    // 铃舌
-    painter.add(cubic([p(10.2, 20.6), p(10.9, 22.2), p(13.1, 22.2), p(13.8, 20.6)]));
-    for point in [
-        p(6.0, 8.0),
-        p(12.0, 2.0),
-        p(18.0, 8.0),
-        p(21.0, 17.0),
-        p(3.0, 17.0),
-        p(10.2, 20.6),
-        p(13.8, 20.6),
-    ] {
-        painter.circle_filled(point, stroke.width / 2.0, color);
-    }
+    crate::ui_kit::paint_icon(painter, crate::ui_kit::Icon::Bell, rect, color, 1.5);
 }
 
 fn truncate_to_width(

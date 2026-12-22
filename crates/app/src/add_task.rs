@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Duration as ChronoDuration;
 use eframe::egui::{
-    self, Align, Align2, Color32, ColorImage, ComboBox, Context, FontId, Frame, Id, Layout, Margin,
-    Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, Vec2,
+    self, Align, Align2, Color32, ColorImage, Context, FontId, Frame, Id, Layout, Margin,
+    Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2,
 };
 use taskmind_core::ai_draft::{
     apply_ai_override, merge_ai_into_form, AiDraftForm, AiEditedFields, AiFormField,
@@ -21,6 +21,7 @@ use taskmind_core::models::{
 };
 
 use crate::theme;
+use crate::ui_kit::Icon;
 use crate::ai::{spawn_extract, AiJobResult};
 use crate::media::{texture_from_preview, PendingImage};
 
@@ -397,27 +398,35 @@ impl AddDialog {
             .frame(
                 Frame::new()
                     .fill(theme::surface())
-                    .corner_radius(16.0)
+                    .corner_radius(20.0)
                     .shadow(crate::ui_kit::shadow_strong())
-                    .inner_margin(Margin::same(18))
+                    .inner_margin(Margin::same(24))
                     .stroke(Stroke::new(1.0, theme::border())),
             )
             .show(ctx, |ui| {
-                ui.set_width(880.0);
+                ui.set_width(920.0);
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("添加任务").size(17.0).strong().family(crate::ui_kit::bold_family()).color(theme::fg()));
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         ui.label(
-                            RichText::new("粘贴一张或多张微信截图让 AI 帮你填，也可以直接手动写。")
-                                .size(11.5)
+                            RichText::new("添加任务")
+                                .font(crate::ui_kit::display(24.0))
+                                .color(theme::fg()),
+                        );
+                        ui.label(
+                            RichText::new("粘贴微信截图让 AI 帮你填写，也可以直接手动写。")
+                                .size(12.5)
                                 .color(theme::muted()),
                         );
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(12.0);
 
-                let max_h = (ctx.content_rect().height() * 0.72).max(360.0);
-                ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                let panel_h = (ctx.content_rect().height() * 0.62).clamp(380.0, 500.0);
+                ScrollArea::vertical()
+                    .max_height(panel_h)
+                    .min_scrolled_height(panel_h)
+                    .show(ui, |ui| {
                     ui.columns(2, |columns| {
                         let left = &mut columns[0];
                         if self.drafts.is_empty() {
@@ -446,8 +455,8 @@ impl AddDialog {
                                     "AI 已识别出 {} 个任务草稿，请逐条检查并编辑",
                                     self.drafts.len()
                                 ))
-                                .size(12.0)
-                                .strong().family(crate::ui_kit::bold_family())
+                                .size(12.5)
+                                .family(crate::ui_kit::medium_family())
                                 .color(theme::success()),
                             );
                             left.add_space(4.0);
@@ -455,30 +464,27 @@ impl AddDialog {
                                 Frame::new()
                                     .fill(theme::surface_soft())
                                     .stroke(Stroke::new(1.0, theme::border()))
-                                    .corner_radius(10.0)
-                                    .inner_margin(Margin::same(12))
+                                    .corner_radius(14.0)
+                                    .inner_margin(Margin::same(14))
                                     .show(left, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.label(
                                                 RichText::new(format!("任务 {}", index + 1))
-                                                    .size(12.0)
-                                                    .strong().family(crate::ui_kit::bold_family())
+                                                    .size(12.5)
+                                                    .family(crate::ui_kit::medium_family())
                                                     .color(theme::fg()),
                                             );
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new(
-                                                                RichText::new("移除")
-                                                                    .size(11.0)
-                                                                    .color(theme::danger()),
-                                                            )
-                                                            .fill(theme::danger_soft())
-                                                            .small(),
-                                                        )
-                                                        .clicked()
+                                                    if crate::ui_kit::button(
+                                                        ui,
+                                                        "移除",
+                                                        Some(Icon::X),
+                                                        crate::ui_kit::ButtonVariant::GhostDanger,
+                                                        crate::ui_kit::ButtonSize::Xs,
+                                                    )
+                                                    .clicked()
                                                     {
                                                         remove_draft = Some(index);
                                                     }
@@ -530,34 +536,45 @@ impl AddDialog {
                 });
 
                 if !self.error.is_empty() {
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     ui.colored_label(theme::danger(), &self.error);
                 }
-                ui.add_space(4.0);
-                ui.separator();
+                ui.add_space(8.0);
+                crate::ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let hint = if self.has_api_key {
-                        "AI 会综合所有截图，结果只作为草稿，保存前请检查。"
+                        "AI 结果只作为草稿，保存前请检查"
                     } else {
-                        "还没有配置 AI Key，依然可以手动填写并保存。"
+                        "未配置 AI Key，仍可手动填写并保存"
                     };
-                    ui.label(RichText::new(hint).size(11.0).color(theme::muted()));
+                    ui.label(RichText::new(hint).size(12.0).color(theme::muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let label = if self.drafts.len() > 1 {
                             format!("添加 {} 个任务", self.drafts.len())
                         } else {
                             "添加任务".to_string()
                         };
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                                    .fill(theme::primary()),
-                            )
-                            .clicked()
+                        if crate::ui_kit::button(
+                            ui,
+                            &label,
+                            Some(Icon::Plus),
+                            crate::ui_kit::ButtonVariant::Primary,
+                            crate::ui_kit::ButtonSize::Md,
+                        )
+                        .clicked()
                         {
                             submit = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if crate::ui_kit::button(
+                            ui,
+                            "取消",
+                            None,
+                            crate::ui_kit::ButtonVariant::Secondary,
+                            crate::ui_kit::ButtonSize::Md,
+                        )
+                        .clicked()
+                        {
                             cancel = true;
                         }
                     });
@@ -706,33 +723,52 @@ impl AddDialog {
         remove_image: &mut Option<usize>,
     ) {
         let drop_bg = if dragging { theme::primary_soft() } else { theme::surface_soft() };
-        let drop_stroke = if dragging { theme::primary() } else { theme::border() };
-        Frame::new()
-            .fill(drop_bg)
-            .stroke(Stroke::new(1.0, drop_stroke))
-            .corner_radius(12.0)
-            .inner_margin(Margin::symmetric(12, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.vertical_centered(|ui| {
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 70.0],
-                            egui::Button::new(
-                                RichText::new(
-                                    "Ctrl+V 粘贴微信截图\n可一次粘贴多张，也可以拖入图片或点击选择文件",
-                                )
-                                .size(12.0),
-                            )
-                            .fill(theme::surface()),
-                        )
-                        .clicked()
-                    {
-                        *pick_files = true;
-                    }
-                });
-            });
-        ui.add_space(6.0);
+        let drop_stroke = if dragging { theme::primary() } else { theme::border_strong() };
+        let (drop_rect, drop_resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 94.0), Sense::click());
+        let hovered = drop_resp.hovered();
+        let painter = ui.painter().clone();
+        painter.rect_filled(drop_rect, 14.0, drop_bg);
+        crate::ui_kit::paint_dashed_rounded_rect(
+            &painter,
+            drop_rect.shrink(0.5),
+            14.0,
+            Stroke::new(1.0, if hovered { theme::primary() } else { drop_stroke }),
+        );
+        let icon_rect = Rect::from_center_size(
+            Pos2::new(drop_rect.center().x, drop_rect.top() + 27.0),
+            Vec2::splat(22.0),
+        );
+        crate::ui_kit::paint_icon(&painter, Icon::Image, icon_rect, if dragging { theme::primary() } else { theme::muted() }, 1.5);
+        painter.text(
+            Pos2::new(drop_rect.center().x, drop_rect.top() + 51.0),
+            Align2::CENTER_CENTER,
+            "Ctrl+V 粘贴微信截图",
+            crate::ui_kit::medium(12.5),
+            theme::fg(),
+        );
+        painter.text(
+            Pos2::new(drop_rect.center().x, drop_rect.top() + 70.0),
+            Align2::CENTER_CENTER,
+            "可一次粘贴多张，也可以拖入图片或点击选择文件",
+            crate::ui_kit::font(11.5),
+            theme::muted(),
+        );
+        if drop_resp.clicked() {
+            *pick_files = true;
+        }
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        drop_resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                true,
+                "Ctrl+V 粘贴微信截图，也可拖入或选择文件",
+            )
+        });
+        let _ = drop_resp.accessible_name("Ctrl+V 粘贴微信截图，也可拖入或选择文件".to_string());
+        ui.add_space(8.0);
 
         if self.images.is_empty() {
             return;
@@ -823,18 +859,22 @@ impl AddDialog {
         let n = self.images.len();
         if !self.has_api_key {
             Frame::new()
-                .fill(theme::surface_soft())
-                .stroke(Stroke::new(1.0, theme::border()))
-                .corner_radius(8.0)
-                .inner_margin(Margin::same(10))
+                .fill(theme::warning_soft())
+                .stroke(Stroke::new(1.0, theme::warning_border()))
+                .corner_radius(12.0)
+                .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "还没有配置 AI Key（设置页将在 M4 提供；测试可用 TASKMIND_AI_KEY）：依然可以手动填写并保存，截图会随任务保存。",
-                        )
-                        .size(11.5)
-                        .color(theme::muted()),
-                    );
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
+                        crate::ui_kit::paint_icon(ui.painter(), Icon::Sparkles, rect, theme::warning(), 1.3);
+                        ui.label(
+                            RichText::new("未配置 AI Key，仍可手动填写并保存，截图会随任务保存。")
+                                .size(12.0)
+                                .color(theme::warning()),
+                        );
+                    });
                 });
             return;
         }
@@ -842,14 +882,15 @@ impl AddDialog {
             Frame::new()
                 .fill(theme::surface_soft())
                 .stroke(Stroke::new(1.0, theme::border()))
-                .corner_radius(8.0)
-                .inner_margin(Margin::same(10))
+                .corner_radius(12.0)
+                .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.label(
                         RichText::new(
                             "先粘贴一张或多张微信截图。AI 会综合所有截图识别任务名称、内容、时间，并写好备注；你手动修改过的字段不会被后续识别覆盖。",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(theme::muted()),
                     );
                 });
@@ -859,7 +900,7 @@ impl AddDialog {
             AiState::Idle => {
                 ui.label(
                     RichText::new(format!("已附加 {n} 张截图，正在准备自动识别…"))
-                        .size(11.5)
+                        .size(12.0)
                         .color(theme::muted()),
                 );
             }
@@ -867,14 +908,15 @@ impl AddDialog {
                 Frame::new()
                     .fill(theme::surface_soft())
                     .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(8.0)
-                    .inner_margin(Margin::same(10))
+                    .corner_radius(12.0)
+                    .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                         ui.label(
                             RichText::new(format!(
                                 "AI 正在综合分析 {n} 张截图，会合并同一任务的多条消息，也会拆分多个独立任务；你手动改过的字段会保留。"
                             ))
-                            .size(11.5)
+                            .size(12.0)
                             .color(theme::muted()),
                         );
                     });
@@ -882,17 +924,18 @@ impl AddDialog {
             AiState::Done => {
                 Frame::new()
                     .fill(theme::success_bg())
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(0xa7, 0xf3, 0xd0)))
-                    .corner_radius(8.0)
-                    .inner_margin(Margin::same(10))
+                    .stroke(Stroke::new(1.0, theme::tone(theme::Tone::Success).border))
+                    .corner_radius(12.0)
+                    .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                         if !self.drafts.is_empty() {
                             ui.label(
                                 RichText::new(format!(
                                     "AI 已识别出 {} 个任务草稿，请逐条检查标题、项目和截止时间后再添加；不需要的草稿可以移除。",
                                     self.drafts.len()
                                 ))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(theme::success()),
                             );
                         } else {
@@ -900,7 +943,7 @@ impl AddDialog {
                                 RichText::new(format!(
                                     "AI 已结合 {n} 张截图填写，请检查后再添加。"
                                 ))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(theme::success()),
                             );
                             if !self.skipped_fields.is_empty() && self.pending_ai.is_some() {
@@ -916,7 +959,7 @@ impl AddDialog {
                                             "已保留手改字段：{}",
                                             names.join("、")
                                         ))
-                                        .size(11.0)
+                                        .size(11.5)
                                         .color(theme::success()),
                                     );
                                     if ui.small_button("覆盖手改字段").clicked() {
@@ -930,11 +973,12 @@ impl AddDialog {
             AiState::Error => {
                 Frame::new()
                     .fill(theme::danger_soft())
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(0xfc, 0xa5, 0xa5)))
-                    .corner_radius(8.0)
-                    .inner_margin(Margin::same(10))
+                    .stroke(Stroke::new(1.0, theme::danger_border()))
+                    .corner_radius(12.0)
+                    .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(&self.ai_error).size(11.5).color(theme::danger()));
+                    ui.set_min_width(ui.available_width());
+                        ui.label(RichText::new(&self.ai_error).size(12.0).color(theme::danger()));
                         ui.horizontal(|ui| {
                             if ui.small_button("重试识别全部").clicked() {
                                 *retry_ai = true;
@@ -970,11 +1014,16 @@ impl DraftForm {
 
 fn ui_labels(ui: &mut Ui, count: usize) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("截图").size(12.0).strong().family(crate::ui_kit::bold_family()).color(theme::muted()));
+        ui.label(
+            RichText::new("截图")
+                .size(12.5)
+                .family(crate::ui_kit::medium_family())
+                .color(theme::fg()),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(
                 RichText::new(format!("{count} / {MAX_SCREENSHOTS_PER_TASK}"))
-                    .size(11.0)
+                    .font(crate::ui_kit::mono(11.0))
                     .color(theme::muted()),
             );
         });
@@ -1011,120 +1060,160 @@ fn draw_fields(
     today: &str,
     tomorrow: &str,
 ) {
-    let gap = if compact { 4.0 } else { 6.0 };
-    let title_label = ui.label(RichText::new("任务名称").size(12.0).color(theme::muted()));
-    let title_resp = ui
-        .add(
-            TextEdit::singleline(fields.title)
-                .id(Id::unique(format!("{prefix}_title")))
-                .hint_text("例如：去金色家园 3 栋 502 安装窗帘")
-                .desired_width(f32::INFINITY),
-        )
-        .labelled_by(title_label.id);
+    let gap = if compact { 8.0 } else { 12.0 };
+    let label_gap = if compact { 3.0 } else { 5.0 };
+    let title_label = crate::ui_kit::field_label(ui, "任务名称");
+    ui.add_space(label_gap);
+    let title_resp = crate::ui_kit::text_input(
+        ui,
+        Id::unique(format!("{prefix}_title")),
+        fields.title,
+        "例如：去金色家园 3 栋 502 安装窗帘",
+        f32::INFINITY,
+    )
+    .labelled_by(title_label.id);
     if focus_title {
         title_resp.request_focus();
     }
     ui.add_space(gap);
-    let content_label = ui.label(RichText::new("内容").size(12.0).color(theme::muted()));
-    ui.add(
-        TextEdit::multiline(fields.content)
-            .id(Id::unique(format!("{prefix}_content")))
-            .desired_rows(if compact { 2 } else { 3 })
-            .desired_width(f32::INFINITY)
-            .hint_text("任务说明（可选）"),
+    let content_label = crate::ui_kit::field_label(ui, "内容");
+    ui.add_space(label_gap);
+    crate::ui_kit::text_area(
+        ui,
+        Id::unique(format!("{prefix}_content")),
+        fields.content,
+        "任务说明（可选）",
+        f32::INFINITY,
+        if compact { 2 } else { 3 },
     )
     .labelled_by(content_label.id);
     ui.add_space(gap);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
         ui.vertical(|ui| {
-            let client_label = ui.label(RichText::new("客户 / 来源").size(12.0).color(theme::muted()));
-            ui.add(
-                TextEdit::singleline(fields.client)
-                    .id(Id::unique(format!("{prefix}_client")))
-                    .desired_width(if compact { 150.0 } else { 190.0 })
-                    .hint_text("客户名称（可选）"),
+            let client_label = crate::ui_kit::field_label(ui, "客户 / 来源");
+            ui.add_space(label_gap);
+            crate::ui_kit::text_input(
+                ui,
+                Id::unique(format!("{prefix}_client")),
+                fields.client,
+                "客户名称（可选）",
+                if compact { 148.0 } else { 200.0 },
             )
             .labelled_by(client_label.id);
         });
         ui.vertical(|ui| {
-            ui.label(RichText::new("项目").size(12.0).color(theme::muted()));
-            let selected_text = fields
-                .project_id
-                .as_ref()
-                .and_then(|id| projects.iter().find(|project| &project.id == id))
-                .map(|project| project.name.clone())
-                .unwrap_or_else(|| "未关联项目".to_string());
-            ComboBox::from_id_salt(format!("{prefix}_project"))
-                .selected_text(selected_text)
-                .width(if compact { 160.0 } else { 190.0 })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(fields.project_id, None, "未关联项目");
-                    for project in projects {
-                        ui.selectable_value(
-                            fields.project_id,
-                            Some(project.id.clone()),
-                            &project.name,
-                        );
-                    }
-                });
+            crate::ui_kit::field_label(ui, "项目");
+            ui.add_space(label_gap);
+            let mut options = vec!["未关联项目".to_string()];
+            options.extend(projects.iter().map(|project| project.name.clone()));
+            let selected_idx = fields.project_id.as_ref().and_then(|id| {
+                projects
+                    .iter()
+                    .position(|project| &project.id == id)
+                    .map(|index| index + 1)
+            });
+            if let Some(index) = crate::ui_kit::select(
+                ui,
+                format!("{prefix}_project"),
+                selected_idx,
+                "未关联项目",
+                &options,
+                if compact { 150.0 } else { 190.0 },
+            ) {
+                *fields.project_id = if index == 0 {
+                    None
+                } else {
+                    Some(projects[index - 1].id.clone())
+                };
+            }
         });
     });
     ui.add_space(gap);
-    let due_label = ui.label(RichText::new("截止时间").size(12.0).color(theme::muted()));
+    let due_label = crate::ui_kit::field_label(ui, "截止时间");
+    ui.add_space(label_gap);
     ui.horizontal(|ui| {
-        let date_w = if compact { 104.0 } else { 120.0 };
-        ui.add(
-            TextEdit::singleline(fields.due_date)
-                .id(Id::unique(format!("{prefix}_date")))
-                .desired_width(date_w)
-                .hint_text("YYYY-MM-DD"),
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let date_w = if compact { 108.0 } else { 126.0 };
+        crate::ui_kit::text_input(
+            ui,
+            Id::unique(format!("{prefix}_date")),
+            fields.due_date,
+            "YYYY-MM-DD",
+            date_w,
         )
         .labelled_by(due_label.id);
-        ui.add(
-            TextEdit::singleline(fields.due_time)
-                .id(Id::unique(format!("{prefix}_time")))
-                .desired_width(64.0)
-                .hint_text("HH:MM"),
+        crate::ui_kit::text_input(
+            ui,
+            Id::unique(format!("{prefix}_time")),
+            fields.due_time,
+            "HH:MM",
+            if compact { 62.0 } else { 72.0 },
         )
         .labelled_by(due_label.id);
-        if ui.small_button("今天").clicked() {
-            *fields.due_date = today.to_string();
-        }
-        if ui.small_button("明天").clicked() {
-            *fields.due_date = tomorrow.to_string();
-        }
-        if ui.small_button("清除").clicked() {
-            fields.due_date.clear();
-            fields.due_time.clear();
+        for (label, action) in [("今天", 0u8), ("明天", 1u8), ("清除", 2u8)] {
+            if crate::ui_kit::pill_button(
+                ui,
+                label,
+                None,
+                11.0,
+                26.0,
+                8.0,
+                theme::muted(),
+                theme::surface_soft(),
+                Some(theme::border()),
+                false,
+            )
+            .clicked()
+            {
+                match action {
+                    0 => *fields.due_date = today.to_string(),
+                    1 => *fields.due_date = tomorrow.to_string(),
+                    _ => {
+                        fields.due_date.clear();
+                        fields.due_time.clear();
+                    }
+                }
+            }
         }
     });
     if let Some(repeat) = repeat {
         ui.add_space(gap);
-        ui.label(RichText::new("重复").size(12.0).color(theme::muted()));
-        let repeat_text = repeat
+        crate::ui_kit::field_label(ui, "重复");
+        ui.add_space(label_gap);
+        let rules = [RepeatRule::Daily, RepeatRule::Weekly, RepeatRule::Monthly];
+        let mut options = vec!["不重复".to_string()];
+        options.extend(rules.iter().map(|rule| rule.label().to_string()));
+        let selected_idx = repeat
             .as_ref()
-            .map(|rule| rule.label().to_string())
-            .unwrap_or_else(|| "不重复".to_string());
-        ComboBox::from_id_salt(format!("{prefix}_repeat"))
-            .selected_text(repeat_text)
-            .width(140.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(repeat, None, "不重复");
-                for rule in [RepeatRule::Daily, RepeatRule::Weekly, RepeatRule::Monthly] {
-                    ui.selectable_value(repeat, Some(rule), rule.label());
-                }
-            });
+            .and_then(|current| rules.iter().position(|rule| rule == current))
+            .map(|index| index + 1);
+        if let Some(index) = crate::ui_kit::select(
+            ui,
+            format!("{prefix}_repeat"),
+            selected_idx,
+            "不重复",
+            &options,
+            if compact { 150.0 } else { 170.0 },
+        ) {
+            *repeat = if index == 0 {
+                None
+            } else {
+                Some(rules[index - 1])
+            };
+        }
     }
     ui.add_space(gap);
-    let notes_label = ui.label(RichText::new("备注").size(12.0).color(theme::muted()));
-    ui.add(
-        TextEdit::multiline(fields.notes)
-            .id(Id::unique(format!("{prefix}_notes")))
-            .desired_rows(2)
-            .desired_width(f32::INFINITY)
-            .hint_text("备注（可选）"),
-    )
-    .labelled_by(notes_label.id);
+    crate::ui_kit::field_label(ui, "备注");
+    ui.add_space(label_gap);
+    crate::ui_kit::text_area(
+        ui,
+        Id::unique(format!("{prefix}_notes")),
+        fields.notes,
+        "备注（可选）",
+        f32::INFINITY,
+        2,
+    );
     ui.add_space(gap);
 }
 

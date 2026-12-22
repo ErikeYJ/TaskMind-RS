@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Context, Frame, Id, Margin, RichText, ScrollArea, Stroke,
+    self, Context, Frame, Id, Margin, RichText, ScrollArea, Stroke, Vec2,
 };
 use taskmind_core::core::Core;
 use taskmind_core::csv_export::{
@@ -10,6 +10,7 @@ use taskmind_core::date::{get_today_string, now_local};
 use taskmind_core::models::TaskView;
 
 use crate::theme;
+use crate::ui_kit::{self, ButtonSize, ButtonVariant, Icon};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExportTab {
@@ -102,127 +103,186 @@ impl ExportUi {
             })
             .unwrap_or(0);
         let project_count = core.list_projects(true).map(|p| p.len()).unwrap_or(0);
+        let export_list_h = (ctx.content_rect().height() * 0.38).clamp(160.0, 280.0);
 
         egui::Modal::new(Id::unique("tm_export_dialog"))
             .frame(
                 Frame::new()
                     .fill(theme::surface())
-                    .corner_radius(16.0)
-                    .shadow(crate::ui_kit::shadow_strong())
-                    .inner_margin(Margin::same(18))
+                    .corner_radius(20.0)
+                    .shadow(ui_kit::shadow_strong())
+                    .inner_margin(Margin::same(24))
                     .stroke(Stroke::new(1.0, theme::border())),
             )
             .show(ctx, |ui| {
-                ui.set_width(660.0);
+                ui.set_width(680.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("导出数据")
-                            .size(17.0)
-                            .strong().family(crate::ui_kit::bold_family())
+                            .font(ui_kit::display(24.0))
                             .color(theme::fg()),
                     );
                     ui.label(
-                        RichText::new("CSV 文件带 UTF-8 BOM，可直接用 Excel 打开")
-                            .size(11.0)
+                        RichText::new("CSV 带 UTF-8 BOM，可直接用 Excel 打开")
+                            .size(12.0)
                             .color(theme::muted()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("关闭").clicked() {
+                        if ui_kit::button(
+                            ui,
+                            "关闭",
+                            Some(Icon::X),
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
                             close = true;
                         }
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(self.tab == ExportTab::Tasks, "任务 CSV")
-                        .clicked()
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui_kit::button(
+                        ui,
+                        "任务 CSV",
+                        None,
+                        if self.tab == ExportTab::Tasks {
+                            ButtonVariant::Soft
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Sm,
+                    )
+                    .clicked()
                     {
                         self.tab = ExportTab::Tasks;
                     }
-                    if ui
-                        .selectable_label(self.tab == ExportTab::Projects, "项目 CSV")
-                        .clicked()
+                    if ui_kit::button(
+                        ui,
+                        "项目 CSV",
+                        None,
+                        if self.tab == ExportTab::Projects {
+                            ButtonVariant::Soft
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Sm,
+                    )
+                    .clicked()
                     {
                         self.tab = ExportTab::Projects;
                     }
                 });
-                ui.separator();
+                ui.add_space(8.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
 
                 match self.tab {
                     ExportTab::Tasks => {
-                        ui.label(RichText::new("导出范围").size(11.5).color(theme::muted()));
+                        ui_kit::field_label(ui, "导出范围");
+                        ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.selectable_value(
-                                &mut self.scope,
-                                TaskExportScope::All,
-                                "全部任务",
-                            );
-                            ui.selectable_value(
-                                &mut self.scope,
-                                TaskExportScope::CurrentView,
-                                "当前视图",
-                            );
-                            ui.selectable_value(
-                                &mut self.scope,
-                                TaskExportScope::CurrentProject,
-                                "当前项目",
-                            );
+                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                            for (scope, label) in [
+                                (TaskExportScope::All, "全部任务"),
+                                (TaskExportScope::CurrentView, "当前视图"),
+                                (TaskExportScope::CurrentProject, "当前项目"),
+                            ] {
+                                if ui_kit::button(
+                                    ui,
+                                    label,
+                                    None,
+                                    if self.scope == scope {
+                                        ButtonVariant::Soft
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    ButtonSize::Xs,
+                                )
+                                .clicked()
+                                {
+                                    self.scope = scope;
+                                }
+                            }
                         });
-                        ui.label(RichText::new("导出字段").size(11.5).color(theme::muted()));
-                        ScrollArea::vertical()
-                            .max_height(320.0)
-                            .auto_shrink([false; 2])
+                        ui.add_space(10.0);
+                        ui_kit::field_label(ui, "导出字段");
+                        ui.add_space(4.0);
+                        Frame::new()
+                            .fill(theme::surface_soft())
+                            .stroke(Stroke::new(1.0, theme::border()))
+                            .corner_radius(14.0)
+                            .inner_margin(Margin::same(10))
                             .show(ui, |ui| {
-                                ui.columns(2, |cols| {
-                                    for (index, field) in
-                                        TaskCsvField::DISPLAY_ORDER.iter().enumerate()
-                                    {
-                                        let col = &mut cols[index % 2];
-                                        let mut checked = self.task_fields.contains(field);
-                                        if col.checkbox(&mut checked, field.label()).changed() {
-                                            if checked {
-                                                if !self.task_fields.contains(field) {
-                                                    self.task_fields.push(*field);
+                                ScrollArea::vertical()
+                                    .max_height(export_list_h)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        ui.columns(2, |cols| {
+                                            for (index, field) in
+                                                TaskCsvField::DISPLAY_ORDER.iter().enumerate()
+                                            {
+                                                let col = &mut cols[index % 2];
+                                                let mut checked = self.task_fields.contains(field);
+                                                if col.checkbox(&mut checked, field.label()).changed()
+                                                {
+                                                    if checked {
+                                                        if !self.task_fields.contains(field) {
+                                                            self.task_fields.push(*field);
+                                                        }
+                                                    } else {
+                                                        self.task_fields.retain(|f| f != field);
+                                                    }
                                                 }
-                                            } else {
-                                                self.task_fields.retain(|f| f != field);
                                             }
-                                        }
-                                    }
-                                });
+                                        });
+                                    });
                             });
                     }
                     ExportTab::Projects => {
-                        ui.label(RichText::new("导出字段").size(11.5).color(theme::muted()));
-                        ScrollArea::vertical()
-                            .max_height(320.0)
-                            .auto_shrink([false; 2])
+                        ui_kit::field_label(ui, "导出字段");
+                        ui.add_space(4.0);
+                        Frame::new()
+                            .fill(theme::surface_soft())
+                            .stroke(Stroke::new(1.0, theme::border()))
+                            .corner_radius(14.0)
+                            .inner_margin(Margin::same(10))
                             .show(ui, |ui| {
-                                ui.columns(2, |cols| {
-                                    for (index, field) in
-                                        ProjectCsvField::ALL.iter().enumerate()
-                                    {
-                                        let col = &mut cols[index % 2];
-                                        let mut checked = self.project_fields.contains(field);
-                                        if col.checkbox(&mut checked, field.label()).changed() {
-                                            if checked {
-                                                if !self.project_fields.contains(field) {
-                                                    self.project_fields.push(*field);
+                                ScrollArea::vertical()
+                                    .max_height(export_list_h)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        ui.columns(2, |cols| {
+                                            for (index, field) in
+                                                ProjectCsvField::ALL.iter().enumerate()
+                                            {
+                                                let col = &mut cols[index % 2];
+                                                let mut checked = self.project_fields.contains(field);
+                                                if col.checkbox(&mut checked, field.label()).changed()
+                                                {
+                                                    if checked {
+                                                        if !self.project_fields.contains(field) {
+                                                            self.project_fields.push(*field);
+                                                        }
+                                                    } else {
+                                                        self.project_fields.retain(|f| f != field);
+                                                    }
                                                 }
-                                            } else {
-                                                self.project_fields.retain(|f| f != field);
                                             }
-                                        }
-                                    }
-                                });
+                                        });
+                                    });
                             });
                     }
                 }
                 if !self.error.is_empty() {
+                    ui.add_space(6.0);
                     ui.colored_label(theme::danger(), &self.error);
                 }
-                ui.separator();
+                ui.add_space(10.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let summary = match self.tab {
                         ExportTab::Tasks => format!(
@@ -234,9 +294,17 @@ impl ExportUi {
                             self.project_fields.len()
                         ),
                     };
-                    ui.label(RichText::new(summary).size(11.5).color(theme::muted()));
+                    ui.label(RichText::new(summary).size(12.0).color(theme::muted()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("保存 CSV…").clicked() {
+                        if ui_kit::button(
+                            ui,
+                            "保存 CSV…",
+                            Some(Icon::Download),
+                            ButtonVariant::Primary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
                             save = true;
                         }
                     });

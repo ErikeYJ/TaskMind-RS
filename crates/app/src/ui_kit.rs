@@ -1,47 +1,80 @@
 #![allow(dead_code)]
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Layout, Pos2, Rect, Response,
-    RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Layout, Margin, Pos2,
+    Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 use eframe::egui::epaint::Shadow;
 
 use crate::theme;
 
+pub fn medium_family() -> FontFamily {
+    FontFamily::Name("medium".into())
+}
+
 pub fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
+}
+
+pub fn display_family() -> FontFamily {
+    FontFamily::Name("display".into())
 }
 
 pub fn font(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
+pub fn medium(size: f32) -> FontId {
+    FontId::new(size, medium_family())
+}
+
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, bold_family())
 }
 
+pub fn display(size: f32) -> FontId {
+    FontId::new(size, display_family())
+}
+
+pub fn mono(size: f32) -> FontId {
+    FontId::monospace(size)
+}
+
 pub fn shadow_soft() -> Shadow {
     Shadow {
-        offset: [0, 6],
-        blur: 16,
+        offset: [0, 4],
+        blur: 14,
         spread: 0,
         color: if theme::dark() {
-            Color32::from_black_alpha(70)
+            Color32::from_black_alpha(78)
         } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 26)
+            Color32::from_rgba_unmultiplied(52, 42, 27, 22)
         },
     }
 }
 
 pub fn shadow_strong() -> Shadow {
     Shadow {
-        offset: [0, 12],
-        blur: 30,
+        offset: [0, 14],
+        blur: 38,
         spread: 0,
         color: if theme::dark() {
-            Color32::from_black_alpha(110)
+            Color32::from_black_alpha(135)
         } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 42)
+            Color32::from_rgba_unmultiplied(44, 35, 22, 46)
+        },
+    }
+}
+
+pub fn shadow_button() -> Shadow {
+    Shadow {
+        offset: [0, 2],
+        blur: 6,
+        spread: 0,
+        color: if theme::dark() {
+            Color32::from_black_alpha(88)
+        } else {
+            Color32::from_rgba_unmultiplied(31, 107, 88, 48)
         },
     }
 }
@@ -137,71 +170,79 @@ pub enum Icon {
     Repeat,
     ArrowUp,
     ArrowDown,
+    ChevronLeft,
     ChevronRight,
     ChevronDown,
     ExternalLink,
     Info,
+    Copy,
+    Folder,
+    FileText,
 }
 
-fn p(rect: Rect, x: f32, y: f32) -> Pos2 {
-    Pos2::new(
-        rect.left() + x / 24.0 * rect.width(),
-        rect.top() + y / 24.0 * rect.height(),
-    )
+fn icon_glyph(icon: Icon) -> &'static str {
+    use egui_phosphor::regular as ph;
+    match icon {
+        Icon::CalendarDays => ph::CALENDAR_DOTS,
+        Icon::Inbox => ph::TRAY,
+        Icon::Play => ph::PLAY,
+        Icon::Check => ph::CHECK,
+        Icon::Pause => ph::PAUSE,
+        Icon::ClipboardList => ph::CLIPBOARD_TEXT,
+        Icon::Plus => ph::PLUS,
+        Icon::CircleDashed => ph::CIRCLE_DASHED,
+        Icon::Pin => ph::PUSH_PIN,
+        Icon::Pencil => ph::PENCIL,
+        Icon::Archive => ph::ARCHIVE,
+        Icon::Sparkles => ph::SPARKLE,
+        Icon::Settings => ph::GEAR,
+        Icon::Settings2 => ph::SLIDERS_HORIZONTAL,
+        Icon::Search => ph::MAGNIFYING_GLASS,
+        Icon::Download => ph::DOWNLOAD,
+        Icon::X => ph::X,
+        Icon::CheckSquare => ph::CHECK_SQUARE,
+        Icon::UserRound => ph::USER,
+        Icon::Image => ph::IMAGE,
+        Icon::ListChecks => ph::LIST_CHECKS,
+        Icon::AlertTriangle => ph::WARNING,
+        Icon::Clock => ph::CLOCK,
+        Icon::RotateCcw => ph::ARROW_COUNTER_CLOCKWISE,
+        Icon::Trash2 => ph::TRASH,
+        Icon::Bell => ph::BELL,
+        Icon::Repeat => ph::REPEAT,
+        Icon::ArrowUp => ph::ARROW_UP,
+        Icon::ArrowDown => ph::ARROW_DOWN,
+        Icon::ChevronLeft => ph::CARET_LEFT,
+        Icon::ChevronRight => ph::CARET_RIGHT,
+        Icon::ChevronDown => ph::CARET_DOWN,
+        Icon::ExternalLink => ph::ARROW_SQUARE_OUT,
+        Icon::Info => ph::INFO,
+        Icon::Copy => ph::COPY,
+        Icon::Folder => ph::FOLDER,
+        Icon::FileText => ph::FILE_TEXT,
+    }
 }
 
-fn stroke_line(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32, width: f32) {
-    painter.line_segment([a, b], Stroke::new(width, color));
-    painter.circle_filled(a, width * 0.5, color);
-    painter.circle_filled(b, width * 0.5, color);
-}
-
-fn polyline(
+fn paint_icon_in(
     painter: &egui::Painter,
+    icon: Icon,
     rect: Rect,
-    points: &[(f32, f32)],
     color: Color32,
-    width: f32,
-    closed: bool,
-    round_caps: bool,
+    filled: bool,
 ) {
-    if points.len() < 2 {
-        return;
-    }
-    let mut pts: Vec<Pos2> = points.iter().map(|(x, y)| p(rect, *x, *y)).collect();
-    if closed {
-        pts.push(pts[0]);
-    }
-    painter.add(Shape::line(pts.clone(), Stroke::new(width, color)));
-    if round_caps {
-        for point in [pts[0], *pts.last().unwrap()] {
-            painter.circle_filled(point, width * 0.5, color);
-        }
-    }
-}
-
-fn circle_outline(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32, width: f32) {
-    painter.circle_stroke(center, radius, Stroke::new(width, color));
-}
-
-fn arc_points(
-    rect: Rect,
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    ry: f32,
-    start_deg: f32,
-    end_deg: f32,
-    steps: usize,
-) -> Vec<(f32, f32)> {
-    let mut out = Vec::with_capacity(steps + 1);
-    for index in 0..=steps {
-        let t = index as f32 / steps as f32;
-        let angle = (start_deg + (end_deg - start_deg) * t).to_radians();
-        out.push((cx + angle.cos() * rx, cy + angle.sin() * ry));
-    }
-    let _ = rect;
-    out
+    let family = if filled {
+        FontFamily::Name("icons_fill".into())
+    } else {
+        FontFamily::Name("icons".into())
+    };
+    let size = rect.width().min(rect.height()) * 1.12;
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon_glyph(icon),
+        FontId::new(size.max(8.0), family),
+        color,
+    );
 }
 
 pub fn paint_icon(
@@ -209,415 +250,13 @@ pub fn paint_icon(
     icon: Icon,
     rect: Rect,
     color: Color32,
-    width: f32,
+    _width: f32,
 ) {
-    let scale = rect.width().min(rect.height()) / 24.0;
-    let sw = width.max(1.0);
-    match icon {
-        Icon::Check => polyline(painter, rect, &[(20.0, 6.0), (9.0, 17.0), (4.0, 12.0)], color, sw, false, true),
-        Icon::X => {
-            stroke_line(painter, p(rect, 18.0, 6.0), p(rect, 6.0, 18.0), color, sw);
-            stroke_line(painter, p(rect, 6.0, 6.0), p(rect, 18.0, 18.0), color, sw);
-        }
-        Icon::Plus => {
-            stroke_line(painter, p(rect, 5.0, 12.0), p(rect, 19.0, 12.0), color, sw);
-            stroke_line(painter, p(rect, 12.0, 5.0), p(rect, 12.0, 19.0), color, sw);
-        }
-        Icon::Search => {
-            circle_outline(painter, p(rect, 11.0, 11.0), 8.0 * scale, color, sw);
-            stroke_line(painter, p(rect, 16.65, 16.65), p(rect, 21.0, 21.0), color, sw);
-        }
-        Icon::CalendarDays => {
-            let body = Rect::from_min_max(p(rect, 3.0, 4.0), p(rect, 21.0, 20.0));
-            painter.rect_stroke(body, 2.0 * scale, Stroke::new(sw, color), StrokeKind::Middle);
-            stroke_line(painter, p(rect, 8.0, 2.0), p(rect, 8.0, 6.0), color, sw);
-            stroke_line(painter, p(rect, 16.0, 2.0), p(rect, 16.0, 6.0), color, sw);
-            stroke_line(painter, p(rect, 3.0, 10.0), p(rect, 21.0, 10.0), color, sw);
-            for (x, y) in [(8.0, 14.0), (12.0, 14.0), (16.0, 14.0), (8.0, 17.5), (12.0, 17.5), (16.0, 17.5)] {
-                painter.circle_filled(p(rect, x, y), sw * 0.75, color);
-            }
-        }
-        Icon::Inbox => {
-            polyline(
-                painter,
-                rect,
-                &[(22.0, 12.0), (16.0, 12.0), (14.0, 15.0), (10.0, 15.0), (8.0, 12.0), (2.0, 12.0)],
-                color,
-                sw,
-                false,
-                true,
-            );
-            polyline(
-                painter,
-                rect,
-                &[
-                    (2.0, 12.0),
-                    (5.45, 5.11),
-                    (7.24, 4.0),
-                    (16.76, 4.0),
-                    (18.55, 5.11),
-                    (22.0, 12.0),
-                    (22.0, 18.0),
-                    (20.0, 20.0),
-                    (4.0, 20.0),
-                    (2.0, 18.0),
-                    (2.0,12.0),
-                ],
-                color,
-                sw,
-                false,
-                false,
-            );
-        }
-        Icon::Play => polyline(
-            painter,
-            rect,
-            &[(6.0, 3.0), (20.0, 12.0), (6.0, 21.0)],
-            color,
-            sw,
-            true,
-            true,
-        ),
-        Icon::Pause => {
-            let wider = sw + 0.2;
-            stroke_line(painter, p(rect, 9.0, 4.0), p(rect, 9.0, 20.0), color, wider);
-            stroke_line(painter, p(rect, 15.0, 4.0), p(rect, 15.0, 20.0), color, wider);
-        }
-        Icon::ClipboardList => {
-            let clip = Rect::from_min_max(p(rect, 8.0, 2.0), p(rect, 16.0, 6.0));
-            painter.rect_stroke(clip, 1.0 * scale, Stroke::new(sw, color), StrokeKind::Middle);
-            polyline(
-                painter,
-                rect,
-                &[
-                    (16.0, 4.0),
-                    (18.0, 4.0),
-                    (20.0, 6.0),
-                    (20.0, 20.0),
-                    (18.0, 22.0),
-                    (6.0, 22.0),
-                    (4.0, 20.0),
-                    (4.0, 6.0),
-                    (6.0, 4.0),
-                    (8.0, 4.0),
-                ],
-                color,
-                sw,
-                false,
-                true,
-            );
-            stroke_line(painter, p(rect, 12.0, 11.0), p(rect, 16.0, 11.0), color, sw);
-            stroke_line(painter, p(rect, 12.0, 16.0), p(rect, 16.0, 16.0), color, sw);
-            painter.circle_filled(p(rect, 8.0, 11.0), sw * 0.7, color);
-            painter.circle_filled(p(rect, 8.0, 16.0), sw * 0.7, color);
-        }
-        Icon::CircleDashed => {
-            let center = p(rect, 12.0, 12.0);
-            let radius = 9.0 * scale;
-            for segment in 0..8 {
-                let start = segment as f32 * 45.0 + 6.0;
-                let end = start + 28.0;
-                let pts: Vec<Pos2> = (0..=4)
-                    .map(|i| {
-                        let angle = (start + (end - start) * i as f32 / 4.0).to_radians();
-                        Pos2::new(center.x + angle.cos() * radius, center.y + angle.sin() * radius)
-                    })
-                    .collect();
-                painter.add(Shape::line(pts, Stroke::new(sw, color)));
-            }
-        }
-        Icon::Pin => {
-            polyline(
-                painter,
-                rect,
-                &[(9.0, 3.0), (15.0, 3.0), (15.0, 9.0), (18.0, 14.0), (6.0, 14.0), (9.0, 9.0)],
-                color,
-                sw,
-                true,
-                true,
-            );
-            stroke_line(painter, p(rect, 12.0, 14.0), p(rect, 12.0, 21.0), color, sw);
-        }
-        Icon::Pencil => {
-            polyline(
-                painter,
-                rect,
-                &[(4.0, 20.0), (4.6, 15.4), (15.6, 4.4), (19.6, 8.4), (8.6, 19.4)],
-                color,
-                sw,
-                true,
-                true,
-            );
-            stroke_line(painter, p(rect, 13.5, 6.5), p(rect, 17.5, 10.5), color, sw);
-        }
-        Icon::Archive => {
-            let top = Rect::from_min_max(p(rect, 2.0, 3.0), p(rect, 22.0, 8.0));
-            painter.rect_stroke(top, 1.0 * scale, Stroke::new(sw, color), StrokeKind::Middle);
-            polyline(
-                painter,
-                rect,
-                &[(4.0, 8.0), (4.0, 19.0), (6.0, 21.0), (18.0, 21.0), (20.0, 19.0), (20.0, 8.0)],
-                color,
-                sw,
-                false,
-                false,
-            );
-            stroke_line(painter, p(rect, 10.0, 12.0), p(rect, 14.0, 12.0), color, sw);
-        }
-        Icon::Sparkles => {
-            polyline(
-                painter,
-                rect,
-                &[
-                    (10.0, 3.0),
-                    (11.8, 8.2),
-                    (17.0, 10.0),
-                    (11.8, 11.8),
-                    (10.0, 17.0),
-                    (8.2, 11.8),
-                    (3.0, 10.0),
-                    (8.2, 8.2),
-                ],
-                color,
-                sw,
-                true,
-                false,
-            );
-            polyline(
-                painter,
-                rect,
-                &[
-                    (18.2, 2.0),
-                    (19.0, 4.0),
-                    (21.0, 4.8),
-                    (19.0, 5.6),
-                    (18.2, 7.6),
-                    (17.4, 5.6),
-                    (15.4, 4.8),
-                    (17.4, 4.0),
-                ],
-                color,
-                sw,
-                true,
-                false,
-            );
-            painter.circle_filled(p(rect, 18.8, 17.2), sw * 0.7, color);
-        }
-        Icon::Settings => {
-            let center = p(rect, 12.0, 12.0);
-            let mut gear = Vec::new();
-            for index in 0..16 {
-                let angle = index as f32 / 16.0 * std::f32::consts::TAU;
-                let radius = if index % 2 == 0 { 8.2 } else { 6.0 } * scale;
-                gear.push(Pos2::new(center.x + angle.cos() * radius, center.y + angle.sin() * radius));
-            }
-            painter.add(Shape::closed_line(gear, Stroke::new(sw, color)));
-            circle_outline(painter, center, 2.8 * scale, color, sw);
-        }
-        Icon::Settings2 => {
-            stroke_line(painter, p(rect, 20.0, 7.0), p(rect, 11.0, 7.0), color, sw);
-            circle_outline(painter, p(rect, 7.0, 7.0), 3.0 * scale, color, sw);
-            stroke_line(painter, p(rect, 14.0, 17.0), p(rect, 5.0, 17.0), color, sw);
-            circle_outline(painter, p(rect, 17.0, 17.0), 3.0 * scale, color, sw);
-        }
-        Icon::Download => {
-            polyline(
-                painter,
-                rect,
-                &[(21.0, 15.0), (21.0, 19.0), (19.0, 21.0), (5.0, 21.0), (3.0, 19.0), (3.0, 15.0)],
-                color,
-                sw,
-                false,
-                false,
-            );
-            polyline(painter, rect, &[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)], color, sw, false, true);
-            stroke_line(painter, p(rect, 12.0, 15.0), p(rect, 12.0, 3.0), color, sw);
-        }
-        Icon::CheckSquare => {
-            let body = Rect::from_min_max(p(rect, 3.0, 3.0), p(rect, 21.0, 21.0));
-            painter.rect_stroke(body, 2.0 * scale, Stroke::new(sw, color), StrokeKind::Middle);
-            polyline(painter, rect, &[(8.0, 12.0), (11.0, 15.0), (16.0, 9.0)], color, sw, false, true);
-        }
-        Icon::UserRound => {
-            circle_outline(painter, p(rect, 12.0, 8.0), 4.5 * scale, color, sw);
-            let arc = arc_points(rect, 12.0, 21.0, 8.0, 8.0, 180.0, 360.0, 12);
-            polyline(painter, rect, &arc, color, sw, false, true);
-        }
-        Icon::Image => {
-            let body = Rect::from_min_max(p(rect, 3.0, 3.0), p(rect, 21.0, 21.0));
-            painter.rect_stroke(body, 2.0 * scale, Stroke::new(sw, color), StrokeKind::Middle);
-            circle_outline(painter, p(rect, 9.0, 9.0), 1.6 * scale, color, sw);
-            polyline(
-                painter,
-                rect,
-                &[(4.0, 19.0), (9.0, 14.0), (13.0, 18.0), (16.0, 15.0), (21.0, 20.0)],
-                color,
-                sw,
-                false,
-                true,
-            );
-        }
-        Icon::ListChecks => {
-            for y in [6.0, 12.0, 18.0] {
-                stroke_line(painter, p(rect, 10.0, y), p(rect, 21.0, y), color, sw);
-            }
-            polyline(painter, rect, &[(3.0, 6.0), (4.5, 7.5), (7.0, 5.0)], color, sw, false, true);
-            polyline(painter, rect, &[(3.0, 12.0), (4.5, 13.5), (7.0, 11.0)], color, sw, false, true);
-            polyline(painter, rect, &[(3.0, 18.0), (4.5, 19.5), (7.0, 17.0)], color, sw, false, true);
-        }
-        Icon::AlertTriangle => {
-            polyline(
-                painter,
-                rect,
-                &[(12.0, 3.0), (22.0, 20.0), (2.0, 20.0)],
-                color,
-                sw,
-                true,
-                true,
-            );
-            stroke_line(painter, p(rect, 12.0, 9.0), p(rect, 12.0, 14.5), color, sw);
-            painter.circle_filled(p(rect, 12.0, 17.3), sw * 0.75, color);
-        }
-        Icon::Clock => {
-            circle_outline(painter, p(rect, 12.0, 12.0), 9.0 * scale, color, sw);
-            polyline(painter, rect, &[(12.0, 7.0), (12.0, 12.0), (16.0, 14.0)], color, sw, false, true);
-        }
-        Icon::RotateCcw => {
-            let arc = arc_points(rect, 12.0, 12.0, 8.0, 8.0, -50.0, 250.0, 18);
-            polyline(painter, rect, &arc, color, sw, false, true);
-            polyline(
-                painter,
-                rect,
-                &[(3.0, 4.0), (3.0, 9.0), (8.0, 9.0)],
-                color,
-                sw,
-                false,
-                true,
-            );
-        }
-        Icon::Trash2 => {
-            stroke_line(painter, p(rect, 3.0, 6.0), p(rect, 21.0, 6.0), color, sw);
-            polyline(
-                painter,
-                rect,
-                &[(9.0, 6.0), (9.0, 4.0), (10.0, 3.0), (14.0, 3.0), (15.0, 4.0), (15.0, 6.0)],
-                color,
-                sw,
-                false,
-                true,
-            );
-            polyline(
-                painter,
-                rect,
-                &[(5.0, 6.0), (5.0, 19.0), (7.0, 21.0), (17.0, 21.0), (19.0, 19.0), (19.0, 6.0)],
-                color,
-                sw,
-                false,
-                true,
-            );
-            stroke_line(painter, p(rect, 10.0, 11.0), p(rect, 10.0, 17.0), color, sw);
-            stroke_line(painter, p(rect, 14.0, 11.0), p(rect, 14.0, 17.0), color, sw);
-        }
-        Icon::Bell => {
-            let cubic = |points: [(f32, f32); 4]| {
-                egui::epaint::CubicBezierShape::from_points_stroke(
-                    [p(rect, points[0].0, points[0].1), p(rect, points[1].0, points[1].1), p(rect, points[2].0, points[2].1), p(rect, points[3].0, points[3].1)],
-                    false,
-                    Color32::TRANSPARENT,
-                    Stroke::new(sw, color),
-                )
-            };
-            painter.add(cubic([(6.0, 8.0), (6.0, 4.4), (8.6, 2.0), (12.0, 2.0)]));
-            painter.add(cubic([(12.0, 2.0), (15.4, 2.0), (18.0, 4.4), (18.0, 8.0)]));
-            painter.add(cubic([(18.0, 8.0), (18.0, 14.2), (21.0, 16.0), (21.0, 17.0)]));
-            stroke_line(painter, p(rect, 21.0, 17.0), p(rect, 3.0, 17.0), color, sw);
-            painter.add(cubic([(3.0, 17.0), (3.0, 16.0), (6.0, 14.2), (6.0, 8.0)]));
-            painter.add(cubic([(10.2, 20.6), (10.9, 22.2), (13.1, 22.2), (13.8, 20.6)]));
-        }
-        Icon::Repeat => {
-            polyline(painter, rect, &[(17.0, 2.0), (21.0, 6.0), (17.0, 10.0)], color, sw, false, true);
-            polyline(
-                painter,
-                rect,
-                &[(21.0, 6.0), (8.0, 6.0), (4.0, 8.0), (3.0, 11.0)],
-                color,
-                sw,
-                false,
-                false,
-            );
-            polyline(painter, rect, &[(7.0, 14.0), (3.0, 18.0), (7.0, 22.0)], color, sw, false, true);
-            polyline(
-                painter,
-                rect,
-                &[(3.0, 18.0), (16.0, 18.0), (20.0, 16.0), (21.0, 13.0)],
-                color,
-                sw,
-                false,
-                false,
-            );
-        }
-        Icon::ArrowUp => {
-            stroke_line(painter, p(rect, 12.0, 19.0), p(rect, 12.0, 5.0), color, sw);
-            polyline(painter, rect, &[(5.0, 12.0), (12.0, 5.0), (19.0, 12.0)], color, sw, false, true);
-        }
-        Icon::ArrowDown => {
-            stroke_line(painter, p(rect, 12.0, 5.0), p(rect, 12.0, 19.0), color, sw);
-            polyline(painter, rect, &[(19.0, 12.0), (12.0, 19.0), (5.0, 12.0)], color, sw, false, true);
-        }
-        Icon::ChevronRight => polyline(
-            painter,
-            rect,
-            &[(9.0, 18.0), (15.0, 12.0), (9.0, 6.0)],
-            color,
-            sw,
-            false,
-            true,
-        ),
-        Icon::ChevronDown => polyline(
-            painter,
-            rect,
-            &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)],
-            color,
-            sw,
-            false,
-            true,
-        ),
-        Icon::ExternalLink => {
-            polyline(
-                painter,
-                rect,
-                &[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)],
-                color,
-                sw,
-                false,
-                true,
-            );
-            stroke_line(painter, p(rect, 10.0, 14.0), p(rect, 21.0, 3.0), color, sw);
-            polyline(
-                painter,
-                rect,
-                &[
-                    (18.0, 13.0),
-                    (18.0, 19.0),
-                    (16.0, 21.0),
-                    (5.0, 21.0),
-                    (3.0, 19.0),
-                    (3.0, 8.0),
-                    (5.0, 6.0),
-                    (10.0, 6.0),
-                ],
-                color,
-                sw,
-                false,
-                false,
-            );
-        }
-        Icon::Info => {
-            circle_outline(painter, p(rect, 12.0, 12.0), 9.0 * scale, color, sw);
-            stroke_line(painter, p(rect, 12.0, 11.0), p(rect, 12.0, 16.0), color, sw);
-            painter.circle_filled(p(rect, 12.0, 8.0), sw * 0.75, color);
-        }
-    }
+    paint_icon_in(painter, icon, rect, color, false);
+}
+
+pub fn paint_icon_fill(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
+    paint_icon_in(painter, icon, rect, color, true);
 }
 
 // ---------------- 按钮 ----------------
@@ -653,10 +292,10 @@ struct ButtonMetrics {
 
 fn button_metrics(size: ButtonSize) -> ButtonMetrics {
     match size {
-        ButtonSize::Xs => ButtonMetrics { height: 28.0, width: None, pad_x: 8.0, font_size: 11.0, icon_size: 12.0, gap: 4.0, radius: 8.0 },
-        ButtonSize::Sm => ButtonMetrics { height: 32.0, width: None, pad_x: 10.0, font_size: 12.0, icon_size: 14.0, gap: 6.0, radius: 8.0 },
-        ButtonSize::Md => ButtonMetrics { height: 40.0, width: None, pad_x: 16.0, font_size: 14.0, icon_size: 16.0, gap: 8.0, radius: 12.0 },
-        ButtonSize::Icon => ButtonMetrics { height: 36.0, width: Some(36.0), pad_x: 0.0, font_size: 12.0, icon_size: 16.0, gap: 0.0, radius: 12.0 },
+        ButtonSize::Xs => ButtonMetrics { height: 28.0, width: None, pad_x: 9.0, font_size: 11.5, icon_size: 13.0, gap: 5.0, radius: 8.0 },
+        ButtonSize::Sm => ButtonMetrics { height: 34.0, width: None, pad_x: 12.0, font_size: 12.5, icon_size: 15.0, gap: 6.0, radius: 10.0 },
+        ButtonSize::Md => ButtonMetrics { height: 42.0, width: None, pad_x: 18.0, font_size: 14.0, icon_size: 17.0, gap: 8.0, radius: 12.0 },
+        ButtonSize::Icon => ButtonMetrics { height: 38.0, width: Some(38.0), pad_x: 0.0, font_size: 12.5, icon_size: 17.0, gap: 0.0, radius: 11.0 },
     }
 }
 
@@ -674,7 +313,7 @@ pub fn button_width(ui: &Ui, label: &str, icon: Option<Icon>, size: ButtonSize) 
     let text_w = if label.is_empty() {
         0.0
     } else {
-        measure_text(ui, label, font(m.font_size)).x
+        measure_text(ui, label, medium(m.font_size)).x
     };
     let icon_w = if icon.is_some() && !label.is_empty() {
         m.icon_size + m.gap
@@ -692,7 +331,16 @@ fn button_colors(variant: ButtonVariant, hovered: bool, pressed: bool, enabled: 
             let fill = if pressed || hovered { theme::primary_hover() } else { theme::primary() };
             (fill, theme::primary_fg(), None)
         }
-        ButtonVariant::Soft => (theme::primary_soft(), theme::primary(), None),
+        ButtonVariant::Soft => {
+            let fill = if pressed {
+                fade(theme::primary(), 0.28)
+            } else if hovered {
+                fade(theme::primary(), if theme::dark() { 0.20 } else { 0.14 })
+            } else {
+                theme::primary_soft()
+            };
+            (fill, theme::primary(), Some(fade(theme::primary(), 0.22)))
+        }
         ButtonVariant::Secondary => {
             let fill = if hovered { theme::surface_hover() } else { theme::surface() };
             let border = if hovered { theme::border_strong() } else { theme::border() };
@@ -703,7 +351,7 @@ fn button_colors(variant: ButtonVariant, hovered: bool, pressed: bool, enabled: 
             let text = if hovered { theme::fg() } else { theme::muted() };
             (fill, text, None)
         }
-        ButtonVariant::Danger => (theme::danger(), Color32::WHITE, None),
+        ButtonVariant::Danger => (theme::danger(), theme::danger_fg(), None),
         ButtonVariant::GhostDanger => {
             let fill = if hovered { theme::danger_soft() } else { Color32::TRANSPARENT };
             (fill, theme::danger(), None)
@@ -712,7 +360,7 @@ fn button_colors(variant: ButtonVariant, hovered: bool, pressed: bool, enabled: 
     if enabled {
         (fill, text, border)
     } else {
-        (fade(fill, 0.5), fade(text, 0.5), border.map(|c| fade(c, 0.5)))
+        (fade(fill, 0.42), fade(text, 0.42), border.map(|c| fade(c, 0.42)))
     }
 }
 
@@ -814,8 +462,8 @@ fn paint_button_in_rect(
     m: ButtonMetrics,
 ) {
     if fill != Color32::TRANSPARENT {
-        if matches!(fill, _) && border.is_none() && fill == theme::primary() {
-            painter.add(shadow_soft().as_shape(rect, m.radius));
+        if border.is_none() && (fill == theme::primary() || fill == theme::primary_hover()) {
+            painter.add(shadow_button().as_shape(rect, m.radius));
         }
         painter.rect_filled(rect, m.radius, fill);
     }
@@ -825,7 +473,7 @@ fn paint_button_in_rect(
     let text_w = if label.is_empty() {
         0.0
     } else {
-        measure_text_painter(painter, label, font(m.font_size)).x
+        measure_text_painter(painter, label, medium(m.font_size)).x
     };
     let icon_w = icon.map_or(0.0, |_| m.icon_size);
     let gap = if icon.is_some() && !label.is_empty() { m.gap } else { 0.0 };
@@ -844,7 +492,7 @@ fn paint_button_in_rect(
             Pos2::new(x, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            font(m.font_size),
+            medium(m.font_size),
             text_color,
         );
     }
@@ -854,6 +502,277 @@ fn measure_text_painter(painter: &egui::Painter, value: &str, font_id: FontId) -
     painter
         .layout_no_wrap(value.to_string(), font_id, Color32::WHITE)
         .size()
+}
+
+// ---------------- 输入控件与下拉 ----------------
+
+pub fn combo_icon(
+    ui: &Ui,
+    rect: Rect,
+    visuals: &egui::style::WidgetVisuals,
+    open: bool,
+) {
+    let glyph = if open {
+        egui_phosphor::regular::CARET_UP
+    } else {
+        egui_phosphor::regular::CARET_DOWN
+    };
+    let size = rect.height().clamp(10.0, 14.0);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(size, FontFamily::Name("icons".into())),
+        visuals.fg_stroke.color,
+    );
+}
+
+pub fn text_input(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .id(id)
+            .hint_text(RichText::new(hint).color(theme::faint()))
+            .desired_width(width)
+            .margin(egui::Margin::symmetric(11, 9)),
+    )
+}
+
+pub fn text_area(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    rows: usize,
+) -> Response {
+    ui.add(
+        egui::TextEdit::multiline(value)
+            .id(id)
+            .hint_text(RichText::new(hint).color(theme::faint()))
+            .desired_width(width)
+            .desired_rows(rows)
+            .margin(egui::Margin::same(10)),
+    )
+}
+
+pub fn field_label(ui: &mut Ui, label: &str) -> Response {
+    ui.label(
+        RichText::new(label)
+            .size(12.0)
+            .family(medium_family())
+            .color(theme::muted()),
+    )
+}
+
+pub fn section_title(ui: &mut Ui, label: &str) -> Response {
+    ui.label(
+        RichText::new(label)
+            .size(15.0)
+            .family(display_family())
+            .color(theme::fg()),
+    )
+}
+
+/// 自绘下拉选择器：点击后在 Tooltip 层弹出选项，避免被 Modal 层级遮挡。
+/// 返回新选中的下标。
+pub fn select(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: Option<usize>,
+    placeholder: &str,
+    options: &[String],
+    width: f32,
+) -> Option<usize> {
+    let base_id = ui.make_persistent_id(id_salt);
+    let state_id = base_id.with("open");
+    let was_open = ui.ctx().data(|d| d.get_temp::<bool>(state_id).unwrap_or(false));
+    let selected_text = selected
+        .and_then(|index| options.get(index))
+        .map(String::as_str)
+        .unwrap_or(placeholder);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        10.0,
+        if was_open {
+            theme::surface()
+        } else if hovered {
+            theme::surface_hover()
+        } else {
+            theme::surface()
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        10.0,
+        Stroke::new(
+            1.0,
+            if was_open {
+                theme::primary()
+            } else if hovered {
+                theme::border_strong()
+            } else {
+                theme::border()
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        Pos2::new(rect.left() + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        selected_text,
+        medium(13.0),
+        if selected.is_some() {
+            theme::fg()
+        } else {
+            theme::muted()
+        },
+    );
+    let caret = if was_open {
+        egui_phosphor::regular::CARET_UP
+    } else {
+        egui_phosphor::regular::CARET_DOWN
+    };
+    painter.text(
+        Pos2::new(rect.right() - 16.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        caret,
+        FontId::new(12.0, FontFamily::Name("icons".into())),
+        if hovered || was_open {
+            theme::fg()
+        } else {
+            theme::muted()
+        },
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, selected_text)
+    });
+    let response = response.accessible_name(selected_text.to_string());
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+
+    let mut open = was_open;
+    let mut opened_now = false;
+    if response.clicked() {
+        open = !open;
+        opened_now = open;
+    }
+    let mut chosen = None;
+    if open {
+        let screen = ui.ctx().content_rect();
+        let item_h = 34.0;
+        let pad = 6.0;
+        let est_h = pad * 2.0 + item_h * options.len() as f32 + 2.0 * options.len().saturating_sub(1) as f32;
+        let mut y = rect.bottom() + 4.0;
+        if y + est_h > screen.bottom() - 8.0 {
+            y = (rect.top() - 4.0 - est_h).max(screen.top() + 8.0);
+        }
+        let area_id = base_id.with("popup_area");
+        let area_response = egui::Area::new(area_id)
+            .order(egui::Order::Tooltip)
+            .fixed_pos(Pos2::new(rect.left(), y))
+            .show(ui.ctx(), |ui| {
+                Frame::new()
+                    .fill(theme::surface())
+                    .stroke(Stroke::new(1.0, theme::border_strong()))
+                    .corner_radius(12.0)
+                    .shadow(shadow_soft())
+                    .inner_margin(Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 2.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+                        for (index, option) in options.iter().enumerate() {
+                            let is_selected = selected == Some(index);
+                            let (option_rect, option_response) = ui.allocate_exact_size(
+                                Vec2::new((width - 14.0).max(80.0), item_h),
+                                Sense::click(),
+                            );
+                            let option_hovered = option_response.hovered();
+                            if is_selected || option_hovered {
+                                ui.painter().rect_filled(
+                                    option_rect,
+                                    8.0,
+                                    if is_selected {
+                                        theme::primary_soft()
+                                    } else {
+                                        theme::surface_hover()
+                                    },
+                                );
+                            }
+                            ui.painter().text(
+                                Pos2::new(option_rect.left() + 10.0, option_rect.center().y),
+                                Align2::LEFT_CENTER,
+                                option.as_str(),
+                                medium(12.5),
+                                if is_selected {
+                                    theme::primary()
+                                } else {
+                                    theme::fg()
+                                },
+                            );
+                            if is_selected {
+                                let check_rect = Rect::from_center_size(
+                                    Pos2::new(option_rect.right() - 14.0, option_rect.center().y),
+                                    Vec2::splat(14.0),
+                                );
+                                paint_icon(
+                                    ui.painter(),
+                                    Icon::Check,
+                                    check_rect,
+                                    theme::primary(),
+                                    1.4,
+                                );
+                            }
+                            if option_hovered {
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            option_response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::accesskit::Role::Button,
+                                    true,
+                                    option.as_str(),
+                                )
+                            });
+                            let option_response =
+                                option_response.accessible_name(option.clone());
+                            if option_response.clicked() {
+                                chosen = Some(index);
+                            }
+                        }
+                    });
+            });
+        let area_rect = area_response.response.rect;
+        if chosen.is_some() {
+            open = false;
+        } else if !opened_now {
+            let clicked_pos = ui.ctx().input(|i| {
+                if i.pointer.any_click() {
+                    i.pointer.interact_pos()
+                } else {
+                    None
+                }
+            });
+            if let Some(pos) = clicked_pos {
+                if !area_rect.contains(pos) && !rect.contains(pos) {
+                    open = false;
+                }
+            }
+            if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+                open = false;
+            }
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(state_id, open));
+    chosen
 }
 
 // ---------------- 胶囊 / 徽标 ----------------
@@ -1025,18 +944,29 @@ pub fn static_label(ui: &mut Ui, label: &str, font_id: FontId, color: Color32) -
 
 pub fn count_badge(ui: &mut Ui, count: i64, active: bool) -> Rect {
     let text = count.to_string();
-    let text_w = measure_text(ui, &text, bold(10.0)).x;
-    let width = (text_w + 12.0).max(20.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
-    let bg = if active { theme::primary() } else { theme::surface_hover() };
-    let fg = if active { theme::primary_fg() } else { theme::muted() };
+    let text_w = measure_text(ui, &text, medium(10.5)).x;
+    let width = if active {
+        (text_w + 13.0).max(20.0)
+    } else {
+        text_w + 4.0
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 19.0), Sense::hover());
+    let fg = if active {
+        theme::primary_fg()
+    } else if count > 0 {
+        theme::muted()
+    } else {
+        theme::faint()
+    };
     let painter = ui.painter();
-    painter.rect_filled(rect, 9.0, bg);
+    if active {
+        painter.rect_filled(rect, 9.5, theme::primary());
+    }
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         text,
-        bold(10.0),
+        medium(10.5),
         fg,
     );
     let _ = response;
@@ -1050,7 +980,7 @@ pub fn hairline(ui: &mut Ui, color: Color32) {
 }
 
 pub fn badge_row_item(ui: &mut Ui, label: &str, icon: Option<Icon>, fg: Color32, bg: Color32, border: Option<Color32>) -> Rect {
-    let font_size = 11.0;
+    let font_size = 11.5;
     let height = 20.0;
     let pad_x = 8.0;
     let font_id = font(font_size);
