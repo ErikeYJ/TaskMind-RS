@@ -80,6 +80,16 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 - 验证：release 便携 exe 以隔离数据目录启动正常、浮球透明渲染正常；NSIS 安装包静默默认安装到 `%LOCALAPPDATA%\Programs\TaskMind-RS`，`TaskMind.exe` 哈希与源 exe 一致、版本信息 0.2.0、`TaskMind-RS` 桌面/开始菜单快捷方式与卸载注册表项齐全，不触碰原版 `TaskMind` 路径；静默卸载后 `TaskMind-RS` 安装目录/快捷方式/卸载注册表项均清理，`%APPDATA%\TaskMind` 数据保留；开机自启 HKCU Run 值独立为 `TaskMind-RS`。安装包脚本在 `packaging/installer.nsi`（需本机/临时提供 NSIS `makensis`；本次使用临时便携版 NSIS 3.13，已清理）
 - 待办：GitHub Release `v0.2.0` 上传与 Authenticode 签名（需证书）未执行
 
+### v0.3.0 UI 重设计与品牌 Logo — 已发布（2026-12-22）
+
+- 全新「温润纸感」设计系统：暖米纸画布/纸白表面/松柏绿主色/琥珀强调，明暗两套主题与语义色板；新增自绘下拉选择器、统一输入框/按钮/徽标/滚动条与卡片层级
+- 内置开源字体（OFL）：Noto Sans SC Regular/Medium/SemiBold、Noto Serif SC SemiBold、IBM Plex Mono Regular；系统微软雅黑仅作缺字兜底
+- 图标全量切换为 Phosphor 图标字体（Regular/Fill），移除手绘图标；重做主界面/侧栏/任务卡片/空状态/详情抽屉/添加任务/设置/周总结/导出/搜索/引导/浮球
+- 新品牌 Logo：微信聊天气泡 + 松枝绿完成对勾 + 琥珀提醒点，同步更新桌面应用图标、托盘图标、安装包 ICO 与浮球中心标记
+- 回归测试：`cargo test --workspace --all-targets` 151 项全部通过（app 40 + core 111）
+- 版本号统一：workspace `package.version = 0.3.0`、core `APP_VERSION = 0.3.0`、安装包 `0.3.0`
+- 产物（`release/`）：`TaskMind-0.3.0-x64.exe`、`TaskMind-0.3.0-portable.exe`、`TaskMind-0.3.0-portable.zip`、`SHA256SUMS.txt`
+
 评估与路线见 `../../doc/ai/02-Rust 全量重写评估.html`。
 
 ## 构建
@@ -92,10 +102,10 @@ cargo test -p taskmind-app     # egui_kittest 无头 UI 流程 + 媒体/AI 草�
 # release 打包（在 srccode/taskmind-rs 目录）
 cargo build --release -p taskmind-app
 mkdir -p release
-cp target/release/taskmind-app.exe release/TaskMind-0.2.0-portable.exe
-# 以 Python/Compress-Archive 生成 release/TaskMind-0.2.0-portable.zip（内含 TaskMind-0.2.0-portable/TaskMind.exe）
+cp target/release/taskmind-app.exe release/TaskMind-0.3.0-portable.exe
+# 以 Python/Compress-Archive 生成 release/TaskMind-0.3.0-portable.zip（内含 TaskMind-0.3.0-portable/TaskMind.exe）
 makensis packaging/installer.nsi   # 需 NSIS 3.x（脚本内相对路径按 packaging/ 目录解析）
-cd release && sha256sum TaskMind-0.2.0-x64.exe TaskMind-0.2.0-portable.exe TaskMind-0.2.0-portable.zip | sed 's/  / */' > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
+cd release && sha256sum TaskMind-0.3.0-x64.exe TaskMind-0.3.0-portable.exe TaskMind-0.3.0-portable.zip | sed 's/  / */' > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
 ```
 
 > 本机默认使用 `stable-x86_64-pc-windows-msvc` 工具链（需 MSVC Build Tools 2022）；`C:\Users\64848\.cargo\bin` 已加入用户级 PATH（2026-12-17），新开终端可直接使用 `cargo`。
