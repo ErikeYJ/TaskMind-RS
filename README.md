@@ -90,6 +90,13 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 - 版本号统一：workspace `package.version = 0.3.0`、core `APP_VERSION = 0.3.0`、安装包 `0.3.0`
 - 产物（`release/`）：`TaskMind-0.3.0-x64.exe`、`TaskMind-0.3.0-portable.exe`、`TaskMind-0.3.0-portable.zip`、`SHA256SUMS.txt`
 
+### v0.3.0 图标更换：C 三卡优先（2026-12-22）
+
+- 在 v0.3.0 基础上采用候选 **C 三卡优先** 替换应用图标：`resources/icon.ico`（多尺寸 16–256 ICO）、`resources/icon.png`（256px，窗口与侧栏品牌图标）、`resources/tray.png`（32px，托盘图标）
+- 浮球中心品牌标记同步改为「三张叠放任务卡 + 琥珀急件条 + 松枝绿完成勾」（`crates/app/src/ball.rs::draw_brand_mark`），不再使用旧版聊天气泡标记
+- 重新打包 `release/`：`TaskMind-0.3.0-x64.exe`（NSIS，11.1MB，SHA256 `58a1a4d5…815da6`）、`TaskMind-0.3.0-portable.exe`（30.4MB，`491a3ba3…0ae029`）、`TaskMind-0.3.0-portable.zip`（14.9MB，`beabe9c9…3e2546`）与 `SHA256SUMS.txt`
+- 验证：`cargo test -p taskmind-app` 40 passed、`cargo test -p taskmind-core` 45+66 passed、`cargo check --workspace` 0 warning；隔离数据目录前台启动便携版确认窗口标题栏/任务栏图标、侧栏品牌图标、托盘图标、浮球中心标记均为新图标；NSIS 静默安装到 `%LOCALAPPDATA%\Programs\TaskMind-RS` 后 exe 哈希与便携版一致、版本 0.3.0、快捷方式/卸载项齐全，静默卸载清理干净且 `%APPDATA%\TaskMind` 保留
+
 评估与路线见 `../../doc/ai/02-Rust 全量重写评估.html`。
 
 ## 构建

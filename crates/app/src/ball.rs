@@ -1750,28 +1750,68 @@ fn draw_brand_mark(
     cream: Color32,
     pine: Color32,
 ) {
+    // 品牌标记：三卡优先（与应用图标同款）—— 叠放的三张任务卡，
+    // 最上层白卡带琥珀急件条与松枝绿完成勾。
     let w = width.max(16.0);
-    let h = w * 0.78;
-    let left = center.x - w * 0.54;
-    let top = center.y - h * 0.56;
-    let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(w, h));
-    let radius = h * 0.42;
-    painter.rect_filled(rect, radius, cream);
-    // 聊天气泡左下角尾巴
-    let tail = vec![
-        Pos2::new(rect.left() + w * 0.22, rect.bottom() - h * 0.02),
-        Pos2::new(rect.left() + w * 0.10, rect.bottom() + h * 0.28),
-        Pos2::new(rect.left() + w * 0.44, rect.bottom() - h * 0.03),
-    ];
-    painter.add(Shape::convex_polygon(tail, cream, Stroke::NONE));
-    // 气泡里的松枝绿对勾
-    let sw = (w * 0.13).max(1.8);
-    let p1 = Pos2::new(rect.left() + w * 0.28, rect.top() + h * 0.55);
-    let p2 = Pos2::new(rect.left() + w * 0.45, rect.top() + h * 0.73);
-    let p3 = Pos2::new(rect.left() + w * 0.73, rect.top() + h * 0.35);
-    painter.add(Shape::line(vec![p1, p2, p3], Stroke::new(sw, pine)));
+    let h = w * 0.62;
+    let amber = Color32::from_rgb(0xf5, 0x9e, 0x0b);
+    let card_size = Vec2::new(w * 0.86, h * 0.86);
+    let back_far = Rect::from_center_size(
+        center + Vec2::new(-w * 0.10, -h * 0.12),
+        card_size,
+    );
+    painter.rect_filled(
+        back_far,
+        h * 0.24,
+        Color32::from_rgba_unmultiplied(cream.r(), cream.g(), cream.b(), 96),
+    );
+    let back_near = Rect::from_center_size(
+        center + Vec2::new(-w * 0.05, -h * 0.06),
+        card_size,
+    );
+    painter.rect_filled(
+        back_near,
+        h * 0.24,
+        Color32::from_rgba_unmultiplied(cream.r(), cream.g(), cream.b(), 168),
+    );
+    let card = Rect::from_center_size(
+        center + Vec2::new(w * 0.02, h * 0.03),
+        card_size,
+    );
+    painter.rect_filled(card, h * 0.24, cream);
+    // 左侧琥珀急件条
+    let bar_w = (w * 0.075).max(2.2);
+    let bar = Rect::from_center_size(
+        Pos2::new(card.left() + w * 0.13, card.center().y),
+        Vec2::new(bar_w, card.height() * 0.58),
+    );
+    painter.rect_filled(bar, bar_w * 0.5, amber);
+    // 标题线 + 松枝绿完成勾
+    let line_h = (h * 0.11).max(1.8);
+    let line = Rect::from_min_size(
+        Pos2::new(card.left() + w * 0.25, card.top() + card.height() * 0.30),
+        Vec2::new(w * 0.30, line_h),
+    );
+    painter.rect_filled(line, line_h * 0.5, pine);
+    let check_center = Pos2::new(card.right() - w * 0.145, card.center().y + line_h * 0.2);
+    let check_r = (card.height() * 0.21).max(3.4);
+    painter.circle_filled(check_center, check_r, pine);
+    let sw = (check_r * 0.42).max(1.2);
+    let p1 = Pos2::new(
+        check_center.x - check_r * 0.42,
+        check_center.y + check_r * 0.02,
+    );
+    let p2 = Pos2::new(
+        check_center.x - check_r * 0.08,
+        check_center.y + check_r * 0.36,
+    );
+    let p3 = Pos2::new(
+        check_center.x + check_r * 0.46,
+        check_center.y - check_r * 0.30,
+    );
+    painter.add(Shape::line(vec![p1, p2, p3], Stroke::new(sw, cream)));
     for point in [p1, p2, p3] {
-        painter.circle_filled(point, sw * 0.5, pine);
+        painter.circle_filled(point, sw * 0.5, cream);
     }
 }
 
