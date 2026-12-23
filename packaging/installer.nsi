@@ -3,13 +3,13 @@
 
 !define APP_NAME "TaskMind"
 !define INSTALL_NAME "TaskMind-RS"
-!define APP_VERSION "0.3.0"
+!define APP_VERSION "0.3.2"
 !define APP_PUBLISHER "TaskMind"
 !define APP_EXE "TaskMind.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TaskMind-RS"
 
 Name "${INSTALL_NAME} ${APP_VERSION}"
-OutFile "..\release\TaskMind-0.3.0-x64.exe"
+OutFile "..\release\TaskMind-0.3.2-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\${INSTALL_NAME}"
 InstallDirRegKey HKCU "Software\${INSTALL_NAME}" "InstallDir"
 RequestExecutionLevel user

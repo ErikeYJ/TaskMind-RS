@@ -97,6 +97,15 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 - 重新打包 `release/`：`TaskMind-0.3.0-x64.exe`（NSIS，11.1MB，SHA256 `58a1a4d5…815da6`）、`TaskMind-0.3.0-portable.exe`（30.4MB，`491a3ba3…0ae029`）、`TaskMind-0.3.0-portable.zip`（14.9MB，`beabe9c9…3e2546`）与 `SHA256SUMS.txt`
 - 验证：`cargo test -p taskmind-app` 40 passed、`cargo test -p taskmind-core` 45+66 passed、`cargo check --workspace` 0 warning；隔离数据目录前台启动便携版确认窗口标题栏/任务栏图标、侧栏品牌图标、托盘图标、浮球中心标记均为新图标；NSIS 静默安装到 `%LOCALAPPDATA%\Programs\TaskMind-RS` 后 exe 哈希与便携版一致、版本 0.3.0、快捷方式/卸载项齐全，静默卸载清理干净且 `%APPDATA%\TaskMind` 保留
 
+### v0.3.2 图标与更新检查修复 — 已发布（2026-12-23）
+
+- 逐尺寸原生渲染多尺寸 ICO/PNG（16–256px），小尺寸使用简化单卡图形；窗口/任务栏/托盘图标按系统 DPI 从内嵌 ICO 加载；浮球中心标记简化为清晰单卡版本
+- NSIS 覆盖安装时显式重建快捷方式并调用 `SHChangeNotify` 刷新图标缓存（脚本使用 UTF-8 BOM）
+- 更新检查改指向 `ErikeYJ/TaskMind-RS`，修复发布页白名单与重复提示
+- 回归测试：`cargo test --workspace --all-targets` 155 项全部通过（app 43 + core 111）
+- 版本号统一：workspace `package.version = 0.3.2`、core `APP_VERSION = 0.3.2`、安装包 `0.3.2`
+- 产物（`release/`）：`TaskMind-0.3.2-x64.exe`、`TaskMind-0.3.2-portable.exe`、`TaskMind-0.3.2-portable.zip`、`SHA256SUMS.txt`
+
 评估与路线见 `../../doc/ai/02-Rust 全量重写评估.html`。
 
 ## 构建
@@ -109,10 +118,10 @@ cargo test -p taskmind-app     # egui_kittest 无头 UI 流程 + 媒体/AI 草�
 # release 打包（在 srccode/taskmind-rs 目录）
 cargo build --release -p taskmind-app
 mkdir -p release
-cp target/release/taskmind-app.exe release/TaskMind-0.3.0-portable.exe
-# 以 Python/Compress-Archive 生成 release/TaskMind-0.3.0-portable.zip（内含 TaskMind-0.3.0-portable/TaskMind.exe）
+cp target/release/taskmind-app.exe release/TaskMind-0.3.2-portable.exe
+# 以 Python/Compress-Archive 生成 release/TaskMind-0.3.2-portable.zip（内含 TaskMind-0.3.2-portable/TaskMind.exe）
 makensis packaging/installer.nsi   # 需 NSIS 3.x（脚本内相对路径按 packaging/ 目录解析）
-cd release && sha256sum TaskMind-0.3.0-x64.exe TaskMind-0.3.0-portable.exe TaskMind-0.3.0-portable.zip | sed 's/  / */' > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
+cd release && sha256sum TaskMind-0.3.2-x64.exe TaskMind-0.3.2-portable.exe TaskMind-0.3.2-portable.zip | sed 's/  / */' > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
 ```
 
 > 本机默认使用 `stable-x86_64-pc-windows-msvc` 工具链（需 MSVC Build Tools 2022）；`C:\Users\64848\.cargo\bin` 已加入用户级 PATH（2026-12-17），新开终端可直接使用 `cargo`。
