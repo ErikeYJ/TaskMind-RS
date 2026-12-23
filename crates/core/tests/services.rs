@@ -2110,12 +2110,33 @@ fn keeps_projects_and_task_associations_after_export_and_import() {
 
 #[test]
 fn detects_a_newer_release_and_opens_its_github_page() {
+    let sha = "a".repeat(64);
     let body = serde_json::json!({
         "tag_name": "v0.3.1",
         "name": "TaskMind-RS v0.3.1",
         "html_url": "https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.1",
         "body": "### 新功能\n- 测试更新",
-        "published_at": "2026-12-22T00:00:00Z"
+        "published_at": "2026-12-22T00:00:00Z",
+        "assets": [
+            {
+                "name": "TaskMind-0.3.1-x64.exe",
+                "size": 11094620,
+                "digest": format!("sha256:{sha}"),
+                "browser_download_url": "https://github.com/ErikeYJ/TaskMind-RS/releases/download/v0.3.1/TaskMind-0.3.1-x64.exe"
+            },
+            {
+                "name": "TaskMind-0.3.1-portable.exe",
+                "size": 30363648,
+                "digest": format!("sha256:{sha}"),
+                "browser_download_url": "https://github.com/ErikeYJ/TaskMind-RS/releases/download/v0.3.1/TaskMind-0.3.1-portable.exe"
+            },
+            {
+                "name": "TaskMind-0.3.1-x64.exe",
+                "size": 1,
+                "digest": format!("sha256:{sha}"),
+                "browser_download_url": "https://example.com/TaskMind-0.3.1-x64.exe"
+            }
+        ]
     })
     .to_string();
     let result = parse_update_response(200, &body, "0.3.0");
@@ -2127,6 +2148,45 @@ fn detects_a_newer_release_and_opens_its_github_page() {
         result.release_url.as_deref(),
         Some("https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.1")
     );
+    let installer = result.installer.expect("installer asset");
+    assert_eq!(installer.name, "TaskMind-0.3.1-x64.exe");
+    assert_eq!(installer.size, Some(11094620));
+    assert_eq!(installer.sha256.as_deref(), Some(sha.as_str()));
+    assert_eq!(
+        installer.url,
+        "https://github.com/ErikeYJ/TaskMind-RS/releases/download/v0.3.1/TaskMind-0.3.1-x64.exe"
+    );
+    let portable = result.portable.expect("portable asset");
+    assert_eq!(portable.name, "TaskMind-0.3.1-portable.exe");
+    assert_eq!(portable.size, Some(30363648));
+    assert_eq!(portable.sha256.as_deref(), Some(sha.as_str()));
+}
+
+#[test]
+fn update_assets_require_trusted_download_urls_and_valid_digests() {
+    let body = serde_json::json!({
+        "tag_name": "v0.3.3",
+        "assets": [
+            {
+                "name": "TaskMind-0.3.3-x64.exe",
+                "size": 10,
+                "digest": "md5:1234",
+                "browser_download_url": "https://gitlab.com/ErikeYJ/TaskMind-RS/releases/download/v0.3.3/TaskMind-0.3.3-x64.exe"
+            },
+            {
+                "name": "TaskMind-0.3.3-portable.exe",
+                "size": 20,
+                "digest": "not-a-sha",
+                "browser_download_url": "https://github.com/ErikeYJ/TaskMind-RS/releases/download/v0.3.3/TaskMind-0.3.3-portable.exe"
+            }
+        ]
+    })
+    .to_string();
+    let result = parse_update_response(200, &body, "0.3.2");
+    assert_eq!(result.update_available, Some(true));
+    assert!(result.installer.is_none(), "untrusted URL must be rejected");
+    let portable = result.portable.expect("portable still parsed");
+    assert!(portable.sha256.is_none(), "invalid digest must be ignored");
 }
 
 #[test]

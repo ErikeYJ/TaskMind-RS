@@ -10,6 +10,7 @@ mod screenshots;
 mod settings_ui;
 mod theme;
 mod ui;
+mod updater;
 pub(crate) mod ui_kit;
 mod weekly_ui;
 

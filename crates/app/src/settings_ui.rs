@@ -19,6 +19,7 @@ use taskmind_core::update_service;
 
 use crate::theme;
 use crate::ui_kit::{self, ButtonSize, ButtonVariant, Icon};
+use crate::updater::{self, DownloadedUpdate, UpdateDownloadEvent};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
@@ -56,6 +57,11 @@ pub struct SettingsUi {
     update_rx: Option<Receiver<UpdateCheckResult>>,
     update_checking: bool,
     update_result: Option<UpdateCheckResult>,
+    update_download_rx: Option<Receiver<UpdateDownloadEvent>>,
+    update_downloading: bool,
+    update_download: Option<DownloadedUpdate>,
+    update_progress: (u64, Option<u64>),
+    update_download_message: Option<(String, bool)>,
     error: String,
 }
 
@@ -63,6 +69,7 @@ pub struct SettingsOutcome {
     pub ball: Option<BallSettings>,
     pub reset_ball: bool,
     pub test_notification: bool,
+    pub install_update: Option<DownloadedUpdate>,
     pub notice: Option<(String, bool)>,
 }
 
@@ -98,6 +105,11 @@ impl Default for SettingsUi {
             update_rx: None,
             update_checking: false,
             update_result: None,
+            update_download_rx: None,
+            update_downloading: false,
+            update_download: None,
+            update_progress: (0, None),
+            update_download_message: None,
             error: String::new(),
         }
     }
@@ -128,6 +140,12 @@ impl SettingsUi {
         self.ai_testing = false;
         self.update_result = None;
         self.update_checking = false;
+        self.update_rx = None;
+        self.update_download_rx = None;
+        self.update_downloading = false;
+        self.update_download = None;
+        self.update_progress = (0, None);
+        self.update_download_message = None;
     }
 
     fn cancel_pending_import(&mut self) {
@@ -152,6 +170,23 @@ impl SettingsUi {
         self.update_checking = false;
         self.update_rx = None;
         self.update_result = Some(result);
+        self.update_download_rx = None;
+        self.update_downloading = false;
+        self.update_download = None;
+        self.update_progress = (0, None);
+        self.update_download_message = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_downloaded_update_for_test(&mut self, downloaded: DownloadedUpdate) {
+        self.tab = SettingsTab::Update;
+        self.update_downloading = false;
+        self.update_download_rx = None;
+        self.update_download_message = Some((
+            format!("v{} 更新已下载，重启后完成安装", downloaded.version),
+            false,
+        ));
+        self.update_download = Some(downloaded);
     }
 
     /// 选择备份文件后校验并暂存，成功后进入二次确认。
@@ -201,6 +236,11 @@ impl SettingsUi {
     }
 
     fn spawn_update_check(&mut self, ctx: &Context) {
+        self.update_download_rx = None;
+        self.update_downloading = false;
+        self.update_download = None;
+        self.update_progress = (0, None);
+        self.update_download_message = None;
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx_clone = ctx.clone();
         std::thread::spawn(move || {
@@ -218,6 +258,7 @@ impl SettingsUi {
             ball: None,
             reset_ball: false,
             test_notification: false,
+            install_update: None,
             notice: None,
         };
         if !self.open {
@@ -241,7 +282,41 @@ impl SettingsUi {
                 self.update_result = Some(result);
             }
         }
-        if self.ai_testing || self.update_checking {
+        let mut progress_update: Option<(u64, Option<u64>)> = None;
+        let mut download_finished: Option<Result<DownloadedUpdate, String>> = None;
+        if let Some(rx) = self.update_download_rx.as_ref() {
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    UpdateDownloadEvent::Progress { downloaded, total } => {
+                        progress_update = Some((downloaded, total));
+                    }
+                    UpdateDownloadEvent::Finished(result) => {
+                        download_finished = Some(result);
+                    }
+                }
+            }
+        }
+        if let Some(progress) = progress_update {
+            self.update_progress = progress;
+        }
+        if let Some(result) = download_finished {
+            self.update_download_rx = None;
+            self.update_downloading = false;
+            match result {
+                Ok(downloaded) => {
+                    self.update_download_message = Some((
+                        format!("v{} 更新已下载，重启后完成安装", downloaded.version),
+                        false,
+                    ));
+                    self.update_download = Some(downloaded);
+                }
+                Err(error) => {
+                    self.update_download = None;
+                    self.update_download_message = Some((error, true));
+                }
+            }
+        }
+        if self.ai_testing || self.update_checking || self.update_downloading {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
 
@@ -262,6 +337,8 @@ impl SettingsUi {
         let mut import_backup = false;
         let mut open_data_dir = false;
         let mut check_update = false;
+        let mut download_update = false;
+        let mut install_update = false;
         let mut open_release = false;
 
         egui::Modal::new(Id::unique("tm_settings_dialog"))
@@ -776,10 +853,15 @@ impl SettingsUi {
                             SettingsTab::Update => {
                                 ui_kit::section_title(ui, "更新");
                                 ui.label(
-                                    RichText::new(format!(
-                                        "当前版本：v{APP_VERSION}（只检查 GitHub Release 并打开发布页，不静默安装）"
-                                    ))
-                                    .size(12.5)
+                                    RichText::new(format!("当前版本：v{APP_VERSION}"))
+                                        .size(12.5)
+                                        .color(theme::muted()),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "检查 GitHub 上公开的最新版本，不会发送本机任务或设置数据。",
+                                    )
+                                    .size(12.0)
                                     .color(theme::muted()),
                                 );
                                 ui.add_space(6.0);
@@ -791,7 +873,7 @@ impl SettingsUi {
                                         None,
                                         ButtonVariant::Primary,
                                         ButtonSize::Sm,
-                                        !self.update_checking,
+                                        !self.update_checking && !self.update_downloading,
                                     )
                                     .clicked()
                                     {
@@ -811,7 +893,11 @@ impl SettingsUi {
                                         RichText::new(&result.message)
                                             .size(13.0)
                                             .family(ui_kit::medium_family())
-                                            .color(theme::fg()),
+                                            .color(if result.ok {
+                                                theme::fg()
+                                            } else {
+                                                theme::danger()
+                                            }),
                                     );
                                     if result.update_available == Some(true) {
                                         if let Some(version) = &result.latest_version {
@@ -841,16 +927,125 @@ impl SettingsUi {
                                                 });
                                         }
                                         ui.add_space(6.0);
-                                        if ui_kit::button(
-                                            ui,
-                                            "打开发布页",
-                                            Some(Icon::ExternalLink),
-                                            ButtonVariant::Secondary,
-                                            ButtonSize::Sm,
-                                        )
-                                        .clicked()
+                                        Frame::new()
+                                            .fill(theme::warning_soft())
+                                            .stroke(Stroke::new(1.0, theme::warning_border()))
+                                            .corner_radius(10.0)
+                                            .inner_margin(Margin::same(10))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new(
+                                                        "当前版本未做代码签名，Windows 安装时可能提示 SmartScreen；更新不会静默安装，下载完成后由你确认重启。",
+                                                    )
+                                                    .size(11.5)
+                                                    .color(theme::warning()),
+                                                );
+                                            });
+                                        ui.add_space(8.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                            if self.update_download.is_some() {
+                                                if ui_kit::button(
+                                                    ui,
+                                                    "重启并安装更新",
+                                                    Some(Icon::Download),
+                                                    ButtonVariant::Primary,
+                                                    ButtonSize::Sm,
+                                                )
+                                                .clicked()
+                                                {
+                                                    install_update = true;
+                                                }
+                                            } else if ui_kit::button_enabled(
+                                                ui,
+                                                if self.update_downloading {
+                                                    "正在下载更新…"
+                                                } else {
+                                                    "下载并安装更新"
+                                                },
+                                                Some(Icon::Download),
+                                                ButtonVariant::Primary,
+                                                ButtonSize::Sm,
+                                                !self.update_downloading,
+                                            )
+                                            .clicked()
+                                            {
+                                                download_update = true;
+                                            }
+                                            if ui_kit::button(
+                                                ui,
+                                                "打开发布页",
+                                                Some(Icon::ExternalLink),
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Sm,
+                                            )
+                                            .clicked()
+                                            {
+                                                open_release = true;
+                                            }
+                                        });
+                                        if self.update_downloading {
+                                            ui.add_space(4.0);
+                                            let (done, total) = self.update_progress;
+                                            let text = match total {
+                                                Some(total) if total > 0 => format!(
+                                                    "正在下载更新… {:.1} / {:.1} MB",
+                                                    done as f64 / 1_048_576.0,
+                                                    total as f64 / 1_048_576.0
+                                                ),
+                                                _ => format!(
+                                                    "正在下载更新… {:.1} MB",
+                                                    done as f64 / 1_048_576.0
+                                                ),
+                                            };
+                                            ui.label(
+                                                RichText::new(text)
+                                                    .size(12.0)
+                                                    .color(theme::muted()),
+                                            );
+                                            if let Some(total) = total.filter(|total| *total > 0) {
+                                                let fraction =
+                                                    (done as f32 / total as f32).clamp(0.0, 1.0);
+                                                ui.add(
+                                                    egui::ProgressBar::new(fraction)
+                                                        .desired_width(360.0)
+                                                        .show_percentage(),
+                                                );
+                                            }
+                                        }
+                                        if let Some((message, is_error)) =
+                                            &self.update_download_message
                                         {
-                                            open_release = true;
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(message)
+                                                    .size(12.0)
+                                                    .color(if *is_error {
+                                                        theme::danger()
+                                                    } else {
+                                                        theme::muted()
+                                                    }),
+                                            );
+                                            if *is_error {
+                                                ui.label(
+                                                    RichText::new(
+                                                        "可以点击「打开发布页」手动下载。",
+                                                    )
+                                                    .size(11.5)
+                                                    .color(theme::muted()),
+                                                );
+                                            }
+                                        } else if self.update_download.is_none()
+                                            && !self.update_downloading
+                                        {
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(
+                                                    "可以尝试自动下载安装；如果自动更新失败，会自动提示并保留「打开发布页」手动下载入口。",
+                                                )
+                                                .size(11.5)
+                                                .color(theme::muted()),
+                                            );
                                         }
                                     }
                                 }
@@ -1160,6 +1355,44 @@ impl SettingsUi {
         }
         if check_update {
             self.spawn_update_check(ctx);
+        }
+        if download_update {
+            let result = self.update_result.clone();
+            let installed = updater::running_from_install_dir();
+            match result.map(|result| updater::resolve_download_plan(&result, installed)) {
+                Some(Ok(plan)) => {
+                    let version = self
+                        .update_result
+                        .as_ref()
+                        .and_then(|result| result.latest_version.clone())
+                        .unwrap_or_default();
+                    self.update_download = None;
+                    self.update_download_message = None;
+                    self.update_progress = (0, None);
+                    self.update_downloading = true;
+                    self.update_download_rx = Some(updater::start_download(
+                        ctx.clone(),
+                        plan,
+                        version,
+                    ));
+                }
+                Some(Err(error)) => {
+                    self.update_download = None;
+                    self.update_download_message = Some((error, true));
+                }
+                None => {
+                    self.update_download_message =
+                        Some(("请先检查更新后再下载".into(), true));
+                }
+            }
+        }
+        if install_update {
+            if let Some(downloaded) = self.update_download.clone() {
+                outcome.install_update = Some(downloaded);
+            } else {
+                self.update_download_message =
+                    Some(("请先下载更新包再安装".into(), true));
+            }
         }
         if open_release {
             let url = self

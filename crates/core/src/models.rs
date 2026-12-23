@@ -635,6 +635,15 @@ pub struct ImportResult {
     pub restart_required: Option<bool>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAsset {
+    pub name: String,
+    pub url: String,
+    pub size: Option<u64>,
+    pub sha256: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheckResult {
@@ -647,4 +656,6 @@ pub struct UpdateCheckResult {
     pub release_url: Option<String>,
     pub notes: Option<String>,
     pub published_at: Option<String>,
+    pub installer: Option<UpdateAsset>,
+    pub portable: Option<UpdateAsset>,
 }

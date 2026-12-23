@@ -1194,6 +1194,17 @@ impl MainUi {
             ExportAction::None => {}
         }
         let settings_outcome = self.settings.show(&ctx, &mut self.core);
+        if let Some(downloaded) = settings_outcome.install_update {
+            match crate::updater::launch_install(&downloaded) {
+                Ok(()) => {
+                    self.settings.open = false;
+                    self.toast("正在重启并安装更新", ToastTone::Success);
+                    self.shared.push(crate::Action::Quit);
+                    ctx.request_repaint();
+                }
+                Err(error) => self.toast(error, ToastTone::Error),
+            }
+        }
         if let Some(ball_settings) = settings_outcome.ball {
             if let Ok(mut ball) = self.ball.lock() {
                 ball.apply_settings(&ball_settings);
@@ -5266,6 +5277,8 @@ mod headless_tests {
                     ),
                     notes: Some("### 更新说明".to_string()),
                     published_at: None,
+                    installer: None,
+                    portable: None,
                 },
             );
         }
@@ -5288,6 +5301,8 @@ mod headless_tests {
                     release_url: None,
                     notes: None,
                     published_at: None,
+                    installer: None,
+                    portable: None,
                 },
             );
         }
@@ -5298,6 +5313,72 @@ mod headless_tests {
             "最新版本提示不应重复显示"
         );
         assert!(harness.query_by_label("打开发布页").is_none());
+    }
+
+    #[test]
+    fn settings_update_tab_switches_to_restart_button_after_download_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui_state = make_ui(dir.path().to_path_buf());
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness
+                .get_all_by_role_and_label(Role::Button, "设置")
+                .next()
+                .expect("设置按钮")
+                .click();
+        }
+        harness.run_steps(8);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "更新")
+                .click();
+        }
+        harness.run_steps(4);
+        {
+            let state = harness.state_mut();
+            state.settings.set_update_result_for_test(
+                taskmind_core::models::UpdateCheckResult {
+                    ok: true,
+                    message: "发现新版本 v0.3.3".to_string(),
+                    current_version: "0.3.2".to_string(),
+                    latest_version: Some("0.3.3".to_string()),
+                    update_available: Some(true),
+                    release_name: Some("TaskMind-RS v0.3.3".to_string()),
+                    release_url: Some(
+                        "https://github.com/ErikeYJ/TaskMind-RS/releases/tag/v0.3.3"
+                            .to_string(),
+                    ),
+                    notes: Some("### 更新说明".to_string()),
+                    published_at: None,
+                    installer: None,
+                    portable: None,
+                },
+            );
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("下载并安装更新").is_some());
+        assert!(harness.query_by_label("打开发布页").is_some());
+        assert!(harness.query_by_label("重启并安装更新").is_none());
+
+        {
+            let state = harness.state_mut();
+            state.settings.set_downloaded_update_for_test(
+                crate::updater::DownloadedUpdate {
+                    version: "0.3.3".to_string(),
+                    kind: crate::updater::UpdateAssetKind::Installer,
+                    path: std::path::PathBuf::from(
+                        r"C:\Temp\TaskMind-update\TaskMind-0.3.3-x64.exe",
+                    ),
+                },
+            );
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("重启并安装更新").is_some());
+        assert!(harness.query_by_label("下载并安装更新").is_none());
+        assert!(harness
+            .query_by_label("v0.3.3 更新已下载，重启后完成安装")
+            .is_some());
     }
 
     #[test]
