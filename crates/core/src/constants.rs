@@ -1,5 +1,5 @@
 pub const APP_NAME: &str = "TaskMind";
-pub const APP_VERSION: &str = "0.3.2";
+pub const APP_VERSION: &str = "0.3.3";
 
 pub const DEFAULT_BALL_SIZE: i32 = 88;
 pub const MIN_BALL_SIZE: i32 = 56;
