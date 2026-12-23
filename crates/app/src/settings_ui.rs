@@ -484,12 +484,13 @@ impl SettingsUi {
                                     {
                                         save_ai_key = true;
                                     }
-                                    if ui_kit::button(
+                                    if ui_kit::button_enabled(
                                         ui,
                                         "清除 Key",
                                         None,
                                         ButtonVariant::Secondary,
                                         ButtonSize::Sm,
+                                        public.has_api_key,
                                     )
                                     .clicked()
                                     {
@@ -712,7 +713,32 @@ impl SettingsUi {
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    ui.spacing_mut().slider_width = 128.0;
+                                                    ui.allocate_ui_with_layout(
+                                                        Vec2::new(52.0, 48.0),
+                                                        egui::Layout::top_down(egui::Align::Center),
+                                                        |ui| {
+                                                            ui.spacing_mut().item_spacing.y = 3.0;
+                                                            let (rect, _) = ui.allocate_exact_size(
+                                                                Vec2::splat(36.0),
+                                                                Sense::hover(),
+                                                            );
+                                                            let diameter = 12.0
+                                                                + (self.ball_size - 56) as f32
+                                                                    * 0.36;
+                                                            crate::ball::paint_ball_preview(
+                                                                ui.painter(),
+                                                                rect.center(),
+                                                                diameter,
+                                                            );
+                                                            ui.label(
+                                                                RichText::new("预览")
+                                                                    .size(11.0)
+                                                                    .color(theme::faint()),
+                                                            );
+                                                        },
+                                                    );
+                                                    ui.add_space(12.0);
+                                                    ui.spacing_mut().slider_width = 140.0;
                                                     ui.add(
                                                         egui::Slider::new(
                                                             &mut self.ball_size,
@@ -722,18 +748,8 @@ impl SettingsUi {
                                                                     as i64,
                                                         )
                                                         .step_by(8.0)
-                                                        .show_value(false),
-                                                    );
-                                                    let (rect, _) = ui.allocate_exact_size(
-                                                        Vec2::splat(44.0),
-                                                        Sense::hover(),
-                                                    );
-                                                    let diameter =
-                                                        16.0 + (self.ball_size - 56) as f32 * 0.4;
-                                                    crate::ball::paint_ball_preview(
-                                                        ui.painter(),
-                                                        rect.center(),
-                                                        diameter,
+                                                        .show_value(false)
+                                                        .handle_shape(egui::style::HandleShape::Circle),
                                                     );
                                                 },
                                             );

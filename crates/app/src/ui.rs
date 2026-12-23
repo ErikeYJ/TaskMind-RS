@@ -309,6 +309,7 @@ pub struct MainUi {
     search_query: String,
     search_results: Vec<Task>,
     search_selected: usize,
+    search_hovered: Option<String>,
     focus_search: bool,
 
     selection_mode: bool,
@@ -409,6 +410,7 @@ impl MainUi {
             search_query: String::new(),
             search_results: Vec::new(),
             search_selected: 0,
+            search_hovered: None,
             focus_search: false,
             selection_mode: false,
             selected: HashSet::new(),
@@ -1190,6 +1192,7 @@ impl MainUi {
                 self.search_query.clear();
                 self.search_results.clear();
                 self.search_selected = 0;
+                self.search_hovered = None;
                 self.focus_search = true;
             }
         }
@@ -1357,14 +1360,14 @@ impl MainUi {
         );
         let has_key = self.core.settings.public().has_api_key;
         egui::Panel::bottom("tm_sidebar_footer")
-            .exact_size(88.0)
+            .exact_size(72.0)
             .resizable(false)
             .frame(Frame::new().fill(theme::surface_soft()))
             .show(ui, |ui| {
                 self.sidebar_footer(ui, has_key);
             });
 
-        ui.add_space(24.0);
+        ui.add_space(16.0);
         ui.horizontal(|ui| {
             ui.add_space(20.0);
             let logo = self.logo_texture(ui.ctx());
@@ -1380,7 +1383,7 @@ impl MainUi {
                 ui_kit::text(ui, "把客户的活接住", 11.5, false, theme::muted());
             });
         });
-        ui.add_space(20.0);
+        ui.add_space(12.0);
 
         let projects = self.projects.clone();
         let archived = self.archived_projects.clone();
@@ -1603,9 +1606,9 @@ impl MainUi {
         );
         let mut open_settings = false;
         Frame::new()
-            .inner_margin(Margin::symmetric(12, 12))
+            .inner_margin(Margin::symmetric(12, 6))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
                 let width = ui.available_width();
                 let resp = sidebar_nav_item(
                     ui,
@@ -1624,7 +1627,7 @@ impl MainUi {
                     ui.add_space(12.0);
                     ui.label(
                         RichText::new(format!("TaskMind {}", APP_VERSION))
-                            .font(ui_kit::mono(10.5))
+                            .font(ui_kit::mono(11.0))
                             .color(theme::faint()),
                     );
                 });
@@ -1702,11 +1705,20 @@ impl MainUi {
                                     1.5,
                                 );
                             }
-                            ui.label(
-                                RichText::new(title)
-                                    .font(ui_kit::display(26.0))
-                                    .color(theme::fg()),
+                            let reserve = 270.0
+                                + if project.is_some() || unassigned { 100.0 } else { 0.0 }
+                                + if !has_key { 110.0 } else { 0.0 };
+                            let title_max_w = (ui.available_width() - reserve).max(120.0);
+                            let title_galley = ui_kit::layout_job_single_or_wrapped(
+                                ui,
+                                &title,
+                                ui_kit::display(26.0),
+                                theme::fg(),
+                                title_max_w,
+                                1,
+                                None,
                             );
+                            ui.add(egui::Label::new(title_galley));
                             ui_kit::pill(
                                 ui,
                                 &count.to_string(),
@@ -2046,12 +2058,16 @@ impl MainUi {
         }
 
         let projects = self.projects.clone();
+        let hide_project_badge = self.project_filter.is_some();
         let mut events: Vec<(String, CardEvent)> = Vec::new();
         for task in &tasks {
-            let project = task
-                .project_id
-                .as_deref()
-                .and_then(|id| projects.iter().find(|project| project.id == id));
+            let project = if hide_project_badge {
+                None
+            } else {
+                task.project_id
+                    .as_deref()
+                    .and_then(|id| projects.iter().find(|project| project.id == id))
+            };
             let selected = self.selected.contains(&task.id);
             if let Some(event) = draw_task_card(ui, task, project, self.selection_mode, selected) {
                 events.push((task.id.clone(), event));
@@ -2416,56 +2432,41 @@ impl MainUi {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     field_label(ui, "创建时间");
-                                    ui_kit::text(
-                                        ui,
-                                        format_timestamp(Some(&task.created_at)),
-                                        13.5,
-                                        false,
-                                        theme::fg(),
-                                    );
+                                    detail_timestamp_text(ui, format_timestamp(Some(&task.created_at)));
                                 });
                                 ui.end_row();
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     field_label(ui, "开始时间");
-                                    ui_kit::text(
+                                    detail_timestamp_text(
                                         ui,
                                         task.started_at
                                             .as_deref()
                                             .map(|v| format_timestamp(Some(v)))
                                             .unwrap_or_else(|| "—".to_string()),
-                                        13.5,
-                                        false,
-                                        theme::fg(),
                                     );
                                 });
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     field_label(ui, "挂起时间");
-                                    ui_kit::text(
+                                    detail_timestamp_text(
                                         ui,
                                         task.suspended_at
                                             .as_deref()
                                             .map(|v| format_timestamp(Some(v)))
                                             .unwrap_or_else(|| "—".to_string()),
-                                        13.5,
-                                        false,
-                                        theme::fg(),
                                     );
                                 });
                                 ui.end_row();
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     field_label(ui, "完成时间");
-                                    ui_kit::text(
+                                    detail_timestamp_text(
                                         ui,
                                         task.completed_at
                                             .as_deref()
                                             .map(|v| format_timestamp(Some(v)))
                                             .unwrap_or_else(|| "—".to_string()),
-                                        13.5,
-                                        false,
-                                        theme::fg(),
                                     );
                                 });
                                 ui.end_row();
@@ -2475,7 +2476,7 @@ impl MainUi {
 
                 // repeat / snooze cards
                 let show_repeat = task.repeat_rule.is_some();
-                let show_snooze = task.status != TaskStatus::Done
+                let show_snooze = matches!(task.status, TaskStatus::Todo | TaskStatus::InProgress)
                     || task.snooze_until.is_some();
                 if show_repeat || show_snooze {
                     if show_repeat && show_snooze {
@@ -3361,172 +3362,180 @@ impl MainUi {
                 );
                 ui.add_space(12.0);
 
-                let title_label = ui_kit::field_label(ui, "标题");
-                ui.add_space(4.0);
-                let title_resp = ui_kit::text_input(
-                    ui,
-                    Id::unique("tm_task_title"),
-                    &mut form.title,
-                    "要做什么？",
-                    f32::INFINITY,
-                )
-                .labelled_by(title_label.id);
-                if form.focus_title {
-                    title_resp.request_focus();
-                    form.focus_title = false;
-                }
-                ui.add_space(10.0);
-
-                let content_label = ui_kit::field_label(ui, "内容");
-                ui.add_space(4.0);
-                ui_kit::text_area(
-                    ui,
-                    Id::unique("tm_task_content"),
-                    &mut form.content,
-                    "任务说明（可选）",
-                    f32::INFINITY,
-                    3,
-                )
-                .labelled_by(content_label.id);
-                ui.add_space(10.0);
-
-                ui.columns(2, |cols| {
-                    let left = &mut cols[0];
-                    ui_kit::field_label(left, "客户 / 来源");
-                    left.add_space(4.0);
-                    ui_kit::text_input(
-                        left,
-                        Id::unique("tm_task_client"),
-                        &mut form.client,
-                        "客户名称（可选）",
+                let form_panel_h = (ctx.content_rect().height() * 0.58).clamp(240.0, 500.0);
+                ScrollArea::vertical()
+                    .max_height(form_panel_h)
+                    .min_scrolled_height(form_panel_h)
+                    .id_salt("tm_task_form_scroll")
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                    let title_label = ui_kit::field_label(ui, "标题");
+                    ui.add_space(4.0);
+                    let title_resp = ui_kit::text_input(
+                        ui,
+                        Id::unique("tm_task_title"),
+                        &mut form.title,
+                        "要做什么？",
                         f32::INFINITY,
-                    );
-                    let right = &mut cols[1];
-                    ui_kit::field_label(right, "项目");
-                    right.add_space(4.0);
-                    let mut options = vec!["未关联项目".to_string()];
-                    options.extend(projects.iter().map(|project| project.name.clone()));
-                    let selected_idx = form.project_id.as_ref().and_then(|id| {
-                        projects
-                            .iter()
-                            .position(|project| &project.id == id)
-                            .map(|index| index + 1)
-                    });
-                    if let Some(index) = ui_kit::select(
-                        right,
-                        "tm_task_project",
-                        selected_idx,
-                        "未关联项目",
-                        &options,
-                        (right.available_width() - 8.0).max(140.0),
-                    ) {
-                        form.project_id = if index == 0 {
-                            None
-                        } else {
-                            Some(projects[index - 1].id.clone())
-                        };
+                    )
+                    .labelled_by(title_label.id);
+                    if form.focus_title {
+                        title_resp.request_focus();
+                        form.focus_title = false;
                     }
-                    if !form.inline_project.open {
-                        right.add_space(4.0);
-                        if ui_kit::button(
-                            right,
-                            "新建项目",
-                            Some(Icon::Plus),
-                            ButtonVariant::Ghost,
-                            ButtonSize::Xs,
-                        )
-                        .clicked()
-                        {
-                            form.inline_project.start();
-                        }
-                    } else {
-                        right.add_space(6.0);
-                        if let InlineProjectAction::Create { name, color } =
-                            draw_inline_project_form(right, "tm_task_edit", &mut form.inline_project)
-                        {
-                            project_create = Some((name, color));
-                        }
-                    }
-                });
-                ui.add_space(10.0);
+                    ui.add_space(10.0);
 
-                ui_kit::field_label(ui, "截止时间");
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui_kit::text_input(
+                    let content_label = ui_kit::field_label(ui, "内容");
+                    ui.add_space(4.0);
+                    ui_kit::text_area(
                         ui,
-                        Id::unique("tm_task_due_date"),
-                        &mut form.due_date,
-                        "YYYY-MM-DD",
-                        128.0,
-                    );
-                    ui_kit::text_input(
-                        ui,
-                        Id::unique("tm_task_due_time"),
-                        &mut form.due_time,
-                        "HH:MM",
-                        76.0,
-                    );
-                    for (label, action) in [("今天", 0u8), ("明天", 1u8), ("清除", 2u8)] {
-                        if ui_kit::pill_button(
+                        Id::unique("tm_task_content"),
+                        &mut form.content,
+                        "任务说明（可选）",
+                        f32::INFINITY,
+                        3,
+                    )
+                    .labelled_by(content_label.id);
+                    ui.add_space(10.0);
+
+                    ui.columns(2, |cols| {
+                        let left = &mut cols[0];
+                        ui_kit::field_label(left, "客户 / 来源");
+                        left.add_space(4.0);
+                        ui_kit::text_input(
+                            left,
+                            Id::unique("tm_task_client"),
+                            &mut form.client,
+                            "客户名称（可选）",
+                            f32::INFINITY,
+                        );
+                        let right = &mut cols[1];
+                        ui_kit::field_label(right, "项目");
+                        right.add_space(4.0);
+                        let mut options = vec!["未关联项目".to_string()];
+                        options.extend(projects.iter().map(|project| project.name.clone()));
+                        let selected_idx = form.project_id.as_ref().and_then(|id| {
+                            projects
+                                .iter()
+                                .position(|project| &project.id == id)
+                                .map(|index| index + 1)
+                        });
+                        if let Some(index) = ui_kit::select(
+                            right,
+                            "tm_task_project",
+                            selected_idx,
+                            "未关联项目",
+                            &options,
+                            (right.available_width() - 8.0).max(140.0),
+                        ) {
+                            form.project_id = if index == 0 {
+                                None
+                            } else {
+                                Some(projects[index - 1].id.clone())
+                            };
+                        }
+                        if !form.inline_project.open {
+                            right.add_space(4.0);
+                            if ui_kit::button(
+                                right,
+                                "新建项目",
+                                Some(Icon::Plus),
+                                ButtonVariant::Ghost,
+                                ButtonSize::Xs,
+                            )
+                            .clicked()
+                            {
+                                form.inline_project.start();
+                            }
+                        } else {
+                            right.add_space(6.0);
+                            if let InlineProjectAction::Create { name, color } =
+                                draw_inline_project_form(right, "tm_task_edit", &mut form.inline_project)
+                            {
+                                project_create = Some((name, color));
+                            }
+                        }
+                    });
+                    ui.add_space(10.0);
+
+                    ui_kit::field_label(ui, "截止时间");
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui_kit::text_input(
                             ui,
-                            label,
-                            None,
-                            11.0,
-                            26.0,
-                            8.0,
-                            theme::muted(),
-                            theme::surface_soft(),
-                            Some(theme::border()),
-                            false,
-                        )
-                        .clicked()
-                        {
-                            match action {
-                                0 => form.due_date = today.clone(),
-                                1 => form.due_date = tomorrow.clone(),
-                                _ => {
-                                    form.due_date.clear();
-                                    form.due_time.clear();
+                            Id::unique("tm_task_due_date"),
+                            &mut form.due_date,
+                            "YYYY-MM-DD",
+                            128.0,
+                        );
+                        ui_kit::text_input(
+                            ui,
+                            Id::unique("tm_task_due_time"),
+                            &mut form.due_time,
+                            "HH:MM",
+                            76.0,
+                        );
+                        for (label, action) in [("今天", 0u8), ("明天", 1u8), ("清除", 2u8)] {
+                            if ui_kit::pill_button(
+                                ui,
+                                label,
+                                None,
+                                11.0,
+                                26.0,
+                                8.0,
+                                theme::muted(),
+                                theme::surface_soft(),
+                                Some(theme::border()),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                match action {
+                                    0 => form.due_date = today.clone(),
+                                    1 => form.due_date = tomorrow.clone(),
+                                    _ => {
+                                        form.due_date.clear();
+                                        form.due_time.clear();
+                                    }
                                 }
                             }
                         }
+                    });
+                    ui.add_space(10.0);
+
+                    ui_kit::field_label(ui, "重复");
+                    ui.add_space(4.0);
+                    let rules = [RepeatRule::Daily, RepeatRule::Weekly, RepeatRule::Monthly];
+                    let mut options = vec!["不重复".to_string()];
+                    options.extend(rules.iter().map(|rule| rule.label().to_string()));
+                    let selected_idx = form
+                        .repeat
+                        .and_then(|current| rules.iter().position(|rule| *rule == current))
+                        .map(|index| index + 1);
+                    if let Some(index) =
+                        ui_kit::select(ui, "tm_task_repeat", selected_idx, "不重复", &options, 170.0)
+                    {
+                        form.repeat = if index == 0 {
+                            None
+                        } else {
+                            Some(rules[index - 1])
+                        };
                     }
-                });
-                ui.add_space(10.0);
+                    ui.add_space(10.0);
 
-                ui_kit::field_label(ui, "重复");
-                ui.add_space(4.0);
-                let rules = [RepeatRule::Daily, RepeatRule::Weekly, RepeatRule::Monthly];
-                let mut options = vec!["不重复".to_string()];
-                options.extend(rules.iter().map(|rule| rule.label().to_string()));
-                let selected_idx = form
-                    .repeat
-                    .and_then(|current| rules.iter().position(|rule| *rule == current))
-                    .map(|index| index + 1);
-                if let Some(index) =
-                    ui_kit::select(ui, "tm_task_repeat", selected_idx, "不重复", &options, 170.0)
-                {
-                    form.repeat = if index == 0 {
-                        None
-                    } else {
-                        Some(rules[index - 1])
-                    };
-                }
-                ui.add_space(10.0);
+                    ui_kit::field_label(ui, "备注");
+                    ui.add_space(4.0);
+                    ui_kit::text_area(
+                        ui,
+                        Id::unique("tm_task_notes"),
+                        &mut form.notes,
+                        "备注（可选）",
+                        f32::INFINITY,
+                        2,
+                    );
 
-                ui_kit::field_label(ui, "备注");
-                ui.add_space(4.0);
-                ui_kit::text_area(
-                    ui,
-                    Id::unique("tm_task_notes"),
-                    &mut form.notes,
-                    "备注（可选）",
-                    f32::INFINITY,
-                    2,
-                );
-
+                    });
                 if !form.error.is_empty() {
                     ui.add_space(6.0);
                     ui.colored_label(theme::danger(), &form.error);
@@ -3597,6 +3606,22 @@ impl MainUi {
             "新建项目"
         };
         let editing_id = form.id.clone();
+        let (can_move_up, can_move_down) = editing_id
+            .as_deref()
+            .and_then(|id| self.projects.iter().find(|project| project.id == id))
+            .map(|project| {
+                let group: Vec<&Project> = self
+                    .projects
+                    .iter()
+                    .filter(|candidate| candidate.pinned == project.pinned)
+                    .collect();
+                let index = group
+                    .iter()
+                    .position(|candidate| candidate.id == project.id)
+                    .unwrap_or(0);
+                (index > 0, index + 1 < group.len())
+            })
+            .unwrap_or((false, false));
         let mut keep = true;
         let mut submit = false;
         let mut delete = false;
@@ -3668,23 +3693,25 @@ impl MainUi {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        if ui_kit::button(
+                        if ui_kit::button_enabled(
                             ui,
                             "上移",
                             Some(Icon::ArrowUp),
                             ButtonVariant::Secondary,
                             ButtonSize::Xs,
+                            can_move_up,
                         )
                         .clicked()
                         {
                             move_up = true;
                         }
-                        if ui_kit::button(
+                        if ui_kit::button_enabled(
                             ui,
                             "下移",
                             Some(Icon::ArrowDown),
                             ButtonVariant::Secondary,
                             ButtonSize::Xs,
+                            can_move_down,
                         )
                         .clicked()
                         {
@@ -3756,7 +3783,8 @@ impl MainUi {
                 Err(message) => form.error = message,
             }
         }
-        if move_up || move_down {
+        let move_allowed = (move_up && can_move_up) || (move_down && can_move_down);
+        if move_allowed {
             if let Some(id) = editing_id.clone() {
                 let direction = if move_up { "up" } else { "down" };
                 match self.core.move_project(&id, direction) {
@@ -3810,6 +3838,8 @@ impl MainUi {
             }
         }
         let selected_index = self.search_selected.min(results.len().saturating_sub(1));
+        let hovered_previous = self.search_hovered.clone();
+        let mut hovered_now: Option<String> = None;
         let mut heading_id = Id::NULL;
 
         let modal = egui::Modal::new(Id::unique("tm_search_modal"))
@@ -3894,9 +3924,12 @@ impl MainUi {
                                             .or_else(|| archived.iter().find(|p| &p.id == id))
                                     })
                                     .map(|p| p.name.clone());
+                                let hovered = hovered_previous.as_deref() == Some(task.id.as_str());
                                 let frame = Frame::new()
                                     .fill(if selected {
                                         theme::primary_soft()
+                                    } else if hovered {
+                                        theme::surface_hover()
                                     } else {
                                         theme::surface()
                                     })
@@ -3911,6 +3944,7 @@ impl MainUi {
                                     .corner_radius(12.0)
                                     .inner_margin(Margin::symmetric(12, 10))
                                     .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
                                             let title_job = highlighted_layout_job(
@@ -4002,6 +4036,7 @@ impl MainUi {
                                 }
                                 if row_response.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    hovered_now = Some(task.id.clone());
                                 }
                                 row_response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
@@ -4036,6 +4071,9 @@ impl MainUi {
                 .search_tasks(&self.search_query)
                 .unwrap_or_default();
             self.search_selected = 0;
+            self.search_hovered = None;
+        } else {
+            self.search_hovered = hovered_now;
         }
         self.focus_search = false;
         if let Some(id) = open_id {
@@ -4291,6 +4329,13 @@ fn detail_repeat_card(
         });
 }
 
+fn detail_timestamp_text(ui: &mut Ui, value: impl Into<String>) -> egui::Response {
+    ui.add(
+        egui::Label::new(RichText::new(value.into()).size(13.5).color(theme::fg()))
+            .extend(),
+    )
+}
+
 fn detail_snooze_card(
     ui: &mut Ui,
     task: &Task,
@@ -4360,7 +4405,7 @@ fn detail_snooze_card(
                 ui.add(
                     egui::Label::new(
                         RichText::new("到时间会重新触发通知；挂起和已完成的任务不会提醒。")
-                            .size(10.0)
+                            .size(11.5)
                             .color(theme::muted()),
                     )
                     .wrap(),
@@ -4634,7 +4679,9 @@ fn sidebar_project_row(
                 format!("编辑项目：{}", project.name),
             )
         });
-        edit_response.accessible_name(format!("编辑项目：{}", project.name))
+        edit_response
+            .accessible_name(format!("编辑项目：{}", project.name))
+            .on_hover_text("编辑项目")
     } else {
         edit_response
     };
@@ -7094,6 +7141,14 @@ mod headless_tests {
         assert!(harness
             .query_by_label("找到 1 个任务 · ↑/↓ 选择 · Enter 打开")
             .is_some());
+        let result_width = harness
+            .get_by_role_and_label(Role::Button, "键盘 二号")
+            .rect()
+            .width();
+        assert!(
+            result_width >= 540.0,
+            "搜索结果卡片应铺满弹窗宽度，实际 {result_width}"
+        );
 
         // Ctrl+K 切换关闭后重新打开会清空查询
         press_ctrl_k(&mut harness);
@@ -7135,6 +7190,111 @@ mod headless_tests {
             Some(second.id.as_str()),
             "Enter 应打开当前选中的第二个结果"
         );
+    }
+
+    #[test]
+    fn task_edit_modal_scroll_and_inline_project_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "编辑表单任务".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness.get_by_label("编辑表单任务").click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().detail_id.is_some());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "编辑")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("编辑任务").is_some());
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "新建项目")
+                .collect();
+            buttons.last().expect("edit inline project toggle").click();
+        }
+        harness.run_steps(3);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "新建项目");
+            input.focus();
+        }
+        harness.run_steps(1);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "新建项目");
+            input.type_text("编辑新建项目");
+        }
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "创建")
+                .collect();
+            buttons.last().expect("edit create project").click();
+        }
+        harness.run_steps(4);
+        let project = harness
+            .state()
+            .core
+            .list_projects(false)
+            .unwrap()
+            .into_iter()
+            .find(|project| project.name == "编辑新建项目")
+            .expect("created project");
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "保存")
+                .click();
+        }
+        harness.run_steps(5);
+        let updated = harness
+            .state()
+            .core
+            .get_task(&task.id)
+            .unwrap()
+            .expect("edited task");
+        assert_eq!(updated.project_id.as_deref(), Some(project.id.as_str()));
+    }
+
+    #[test]
+    fn suspended_task_detail_hides_empty_snooze_card_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "挂起详情任务".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .transition(&task.id, TaskAction::Suspend)
+            .unwrap();
+        ui_state.view = TaskView::Suspended;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness.get_by_label("挂起详情任务").click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().detail_id.is_some());
+        assert!(
+            harness.query_by_label("稍后提醒").is_none(),
+            "挂起且未设置提醒时不应显示空白稍后提醒卡片"
+        );
+        assert!(harness.query_by_label("任务内容").is_some());
     }
 
 }

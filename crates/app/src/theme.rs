@@ -78,15 +78,15 @@ pub fn muted() -> Color32 {
     if dark() {
         Color32::from_rgb(0xab, 0xa3, 0x94)
     } else {
-        Color32::from_rgb(0x6b, 0x64, 0x58)
+        Color32::from_rgb(0x66, 0x5f, 0x54)
     }
 }
 
 pub fn faint() -> Color32 {
     if dark() {
-        Color32::from_rgb(0x91, 0x8b, 0x7e)
+        Color32::from_rgb(0x9c, 0x95, 0x87)
     } else {
-        Color32::from_rgb(0x70, 0x6a, 0x5e)
+        Color32::from_rgb(0x69, 0x63, 0x57)
     }
 }
 
@@ -389,6 +389,13 @@ pub fn apply_style(ctx: &Context, mode: ThemeMode) {
     };
     visuals.selection.stroke = Stroke::new(1.0, primary());
     visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
+    visuals.handle_shape = egui::style::HandleShape::Circle;
+    visuals.slider_trailing_fill = true;
+    ctx.set_theme(if is_dark {
+        egui::ThemePreference::Dark
+    } else {
+        egui::ThemePreference::Light
+    });
     ctx.set_visuals(visuals);
 
     ctx.all_styles_mut(|style| {
@@ -408,8 +415,8 @@ pub fn apply_style(ctx: &Context, mode: ThemeMode) {
             handle_min_length: 28.0,
             floating_width: 3.0,
             floating_allocated_width: 3.0,
-            dormant_handle_opacity: 0.16,
-            active_handle_opacity: 0.36,
+            dormant_handle_opacity: 0.24,
+            active_handle_opacity: 0.45,
             interact_handle_opacity: 0.72,
             dormant_background_opacity: 0.0,
             active_background_opacity: 0.10,

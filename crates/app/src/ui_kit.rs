@@ -390,6 +390,14 @@ pub fn button_enabled(
     let pressed = enabled && response.is_pointer_button_down_on();
     let (fill, text_color, border) = button_colors(variant, hovered, pressed, enabled);
     paint_button_in_rect(ui.painter(), rect, label, icon, fill, text_color, border, m);
+    if enabled && response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            m.radius,
+            Stroke::new(1.5, theme::primary()),
+            StrokeKind::Inside,
+        );
+    }
     if enabled && hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -435,6 +443,14 @@ pub fn icon_button_enabled(
     if let Some(border) = border {
         painter.rect_stroke(rect, m.radius, Stroke::new(1.0, border), StrokeKind::Inside);
     }
+    if enabled && response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            m.radius,
+            Stroke::new(1.5, theme::primary()),
+            StrokeKind::Inside,
+        );
+    }
     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(m.icon_size));
     paint_icon(painter, icon, icon_rect, color, icon_stroke(m.icon_size));
     if enabled && hovered {
@@ -444,7 +460,11 @@ pub fn icon_button_enabled(
         egui::WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, accessible_label)
     });
     let response = response.accessible_name(accessible_label.to_string());
-    response
+    if accessible_label.is_empty() {
+        response
+    } else {
+        response.on_hover_text(accessible_label)
+    }
 }
 
 fn icon_stroke(icon_size: f32) -> f32 {

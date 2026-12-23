@@ -60,6 +60,8 @@ pub(crate) struct InlineProjectState {
     pub name: String,
     pub color: String,
     pub error: String,
+    focus_name: bool,
+    scroll_requested: bool,
 }
 
 impl Default for InlineProjectState {
@@ -69,6 +71,8 @@ impl Default for InlineProjectState {
             name: String::new(),
             color: PROJECT_COLORS[0].to_string(),
             error: String::new(),
+            focus_name: false,
+            scroll_requested: false,
         }
     }
 }
@@ -79,6 +83,8 @@ impl InlineProjectState {
         self.name.clear();
         self.color = PROJECT_COLORS[0].to_string();
         self.error.clear();
+        self.focus_name = true;
+        self.scroll_requested = true;
     }
 
     pub(crate) fn set_error(&mut self, message: String) {
@@ -89,6 +95,8 @@ impl InlineProjectState {
         self.open = false;
         self.name.clear();
         self.error.clear();
+        self.focus_name = false;
+        self.scroll_requested = false;
     }
 }
 
@@ -117,16 +125,16 @@ pub(crate) fn draw_inline_project_form(
     state: &mut InlineProjectState,
 ) -> InlineProjectAction {
     let mut action = InlineProjectAction::None;
-    Frame::new()
+    let inner = Frame::new()
         .fill(theme::surface_soft())
         .stroke(Stroke::new(1.0, theme::border()))
         .corner_radius(12.0)
-        .inner_margin(Margin::same(10))
+        .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let name_label = crate::ui_kit::field_label(ui, "新建项目");
-            ui.add_space(4.0);
-            crate::ui_kit::text_input(
+            ui.add_space(3.0);
+            let name_resp = crate::ui_kit::text_input(
                 ui,
                 Id::unique(format!("{prefix}_new_project_name")),
                 &mut state.name,
@@ -134,21 +142,25 @@ pub(crate) fn draw_inline_project_form(
                 f32::INFINITY,
             )
             .labelled_by(name_label.id);
-            ui.add_space(6.0);
+            if state.focus_name {
+                name_resp.request_focus();
+                state.focus_name = false;
+            }
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
                 for color in PROJECT_COLORS {
                     let color32 = project_color(color);
                     let selected = state.color.eq_ignore_ascii_case(color);
                     let (rect, response) =
-                        ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                        ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
                     let painter = ui.painter();
                     if response.hovered() || selected {
-                        painter.circle_filled(rect.center(), 11.5, theme::surface());
+                        painter.circle_filled(rect.center(), 10.5, theme::surface());
                     }
-                    painter.circle_filled(rect.center(), 7.5, color32);
+                    painter.circle_filled(rect.center(), 7.0, color32);
                     if selected {
-                        painter.circle_stroke(rect.center(), 10.0, Stroke::new(1.6, color32));
+                        painter.circle_stroke(rect.center(), 9.2, Stroke::new(1.6, color32));
                     }
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
@@ -165,14 +177,14 @@ pub(crate) fn draw_inline_project_form(
                 }
             });
             if !state.error.is_empty() {
-                ui.add_space(4.0);
+                ui.add_space(3.0);
                 ui.label(
                     RichText::new(&state.error)
                         .size(12.0)
                         .color(theme::danger()),
                 );
             }
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let enabled = !state.name.trim().is_empty();
                 if crate::ui_kit::button_enabled(
@@ -202,9 +214,15 @@ pub(crate) fn draw_inline_project_form(
                     state.open = false;
                     state.name.clear();
                     state.error.clear();
+                    state.focus_name = false;
+                    state.scroll_requested = false;
                 }
             });
         });
+    if state.scroll_requested {
+        inner.response.scroll_to_me(Some(Align::Max));
+        state.scroll_requested = false;
+    }
     action
 }
 
@@ -755,7 +773,7 @@ impl AddDialog {
                     let hint = if self.has_api_key {
                         "AI 结果只作为草稿，保存前请检查"
                     } else {
-                        "未配置 AI Key，仍可手动填写并保存"
+                        "截图会随任务一起保存"
                     };
                     ui.label(RichText::new(hint).size(12.0).color(theme::muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1194,7 +1212,7 @@ impl AddDialog {
                         if let Some(path) = &self.ai_diagnostic {
                             ui.label(
                                 RichText::new(format!("诊断信息已保存：{path}"))
-                                    .size(11.0)
+                                    .size(11.5)
                                     .color(theme::muted()),
                             );
                         }

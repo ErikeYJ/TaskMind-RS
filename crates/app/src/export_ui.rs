@@ -190,7 +190,9 @@ impl ExportUi {
                                 (TaskExportScope::CurrentView, "当前视图"),
                                 (TaskExportScope::CurrentProject, "当前项目"),
                             ] {
-                                if ui_kit::button(
+                                let enabled = scope != TaskExportScope::CurrentProject
+                                    || project_filter.is_some();
+                                if ui_kit::button_enabled(
                                     ui,
                                     label,
                                     None,
@@ -200,6 +202,7 @@ impl ExportUi {
                                         ButtonVariant::Secondary
                                     },
                                     ButtonSize::Xs,
+                                    enabled,
                                 )
                                 .clicked()
                                 {

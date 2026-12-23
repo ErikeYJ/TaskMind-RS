@@ -575,7 +575,7 @@ fn draw_group(
                     );
                     ui.label(
                         RichText::new(at)
-                            .font(ui_kit::mono(10.5))
+                            .font(ui_kit::mono(11.0))
                             .color(theme::faint()),
                     );
                     ui.label(
