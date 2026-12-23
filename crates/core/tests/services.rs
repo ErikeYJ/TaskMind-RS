@@ -22,6 +22,9 @@ use taskmind_core::reminder::{test_notification, ReminderEngine};
 use taskmind_core::settings::{NotificationPatch, Settings, SettingsPatch, SettingsPatch as PatchAlias};
 use taskmind_core::constants::{RELEASES_API, RELEASES_PAGE};
 use taskmind_core::update_service::{parse_update_response, valid_release_url};
+use taskmind_core::ai_service;
+use taskmind_core::media::MediaService;
+use taskmind_core::models::{AiErrorCode, AiExtractionError, AiExtractionResult};
 
 fn input_with(title: &str) -> CreateTaskInput {
     CreateTaskInput {
@@ -1376,6 +1379,31 @@ fn expires_undo_and_cleans_up_screenshot_files_at_the_deadline() {
 }
 
 #[test]
+fn rejects_undo_after_deadline_even_without_purge() {
+    let mut ctx = new_ctx();
+    ctx.core.set_undo_timeout(Duration::from_millis(30));
+    let task = ctx
+        .core
+        .create_task(CreateTaskInput {
+            title: "超时撤销任务".into(),
+            screenshots: vec![screenshot_input()],
+            ..Default::default()
+        })
+        .unwrap();
+    let shot_row = ctx.core.get_screenshot_row(&task.screenshots[0].id).unwrap().unwrap();
+    let file_path = ctx.core.media.images_dir.join(&shot_row.file_name);
+    let deleted = ctx.core.delete_task_undo(&task.id).unwrap();
+    sleep(Duration::from_millis(100));
+    let result = ctx
+        .core
+        .undo_restore(deleted.undo_token.as_deref().unwrap());
+    assert_eq!(result.ok, false);
+    assert_eq!(result.message, "撤销已过期");
+    assert!(ctx.core.get_task(&task.id).unwrap().is_none());
+    assert!(!file_path.exists(), "expired undo should clean screenshot files");
+}
+
+#[test]
 fn cleans_up_pending_task_files_on_dispose() {
     let mut ctx = new_ctx();
     let task = ctx
@@ -2310,4 +2338,116 @@ fn task_settings_aliases_compile() {
     snapshot_opt = None;
     let _ = snapshot_opt;
     let _map: HashMap<String, String> = HashMap::new();
+}
+
+
+// ---------------- AI retry / diagnostics ----------------
+
+#[test]
+fn ai_extraction_retries_transient_failure_then_succeeds() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let requests_thread = requests.clone();
+    let inner = serde_json::json!({
+        "tasks": [{
+            "title": "重试成功任务",
+            "content": "",
+            "client": null,
+            "dueDate": null,
+            "dueTime": null,
+            "notes": ""
+        }]
+    })
+    .to_string();
+    let success_body = serde_json::json!({
+        "choices": [{ "message": { "content": inner } }]
+    })
+    .to_string();
+    std::thread::spawn(move || {
+        for index in 0..2 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            requests_thread.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let (status, body) = if index == 0 {
+                ("500 Internal Server Error", r#"{"error":{"message":"temporary"}}"#)
+            } else {
+                ("200 OK", success_body.as_str())
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = Settings::load(dir.path()).unwrap();
+    let (ok, message) = settings.set_api_key("sk-test-key");
+    assert!(ok, "{message}");
+    settings
+        .apply_patch(&SettingsPatch {
+            ai: Some(taskmind_core::settings::AiConfigPatch {
+                provider: Some(taskmind_core::settings::AiProvider::Custom),
+                base_url: Some(format!("http://{addr}/v1")),
+                model: Some("test-model".into()),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    let media = MediaService::new(dir.path());
+    let result = ai_service::extract_tasks(&settings, &media, &[png_data_url()]);
+    match result {
+        AiExtractionResult::Ok { tasks } => {
+            assert_eq!(tasks.len(), 1);
+            assert_eq!(tasks[0].title, "重试成功任务");
+        }
+        AiExtractionResult::Err { error } => panic!("expected retry success, got {:?}", error),
+    }
+    assert_eq!(requests.load(Ordering::SeqCst), 2, "应首次失败后自动重试一次");
+}
+
+#[test]
+fn ai_failure_diagnostic_saves_images_and_context_without_api_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = Settings::load(dir.path()).unwrap();
+    let (ok, _) = settings.set_api_key("sk-super-secret");
+    assert!(ok);
+    settings
+        .apply_patch(&SettingsPatch {
+            ai: Some(taskmind_core::settings::AiConfigPatch {
+                provider: Some(taskmind_core::settings::AiProvider::Custom),
+                base_url: Some("https://example.invalid/v1".into()),
+                model: Some("diagnostic-model".into()),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    let path = ai_service::write_ai_failure_diagnostic(
+        dir.path(),
+        &AiExtractionError {
+            code: AiErrorCode::Network,
+            message: "网络失败".into(),
+        },
+        &[png_data_url()],
+        &[Some("shot.png".to_string())],
+    )
+    .expect("diagnostic path");
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("网络失败"));
+    assert!(content.contains("diagnostic-model"));
+    assert!(content.contains("imageCount"));
+    assert!(content.contains("shot.png"));
+    assert!(!content.contains("sk-super-secret"), "诊断信息不能包含 API Key");
+    let folder = path.parent().unwrap();
+    assert!(folder.join("screenshot-1.png").is_file());
 }

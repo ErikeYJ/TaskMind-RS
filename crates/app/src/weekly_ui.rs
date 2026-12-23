@@ -146,6 +146,7 @@ impl WeeklyUi {
         let mut copy_text = false;
         let mut save_text = false;
         let mut override_updates: Vec<(String, String)> = Vec::new();
+        let mut override_resets: Vec<String> = Vec::new();
 
         egui::Modal::new(Id::unique("tm_weekly_report"))
             .frame(
@@ -354,9 +355,19 @@ impl WeeklyUi {
                             );
                             return;
                         };
+                        let complete_label = if self.custom_mode {
+                            "范围内完成"
+                        } else {
+                            "本周完成"
+                        };
+                        let advanced_label = if self.custom_mode {
+                            "范围内仍在推进"
+                        } else {
+                            "仍在推进"
+                        };
                         for (label, groups) in [
-                            ("本周完成", &report.groups),
-                            ("仍在推进", &report.advanced_groups),
+                            (complete_label, &report.groups),
+                            (advanced_label, &report.advanced_groups),
                         ] {
                             if groups.is_empty() {
                                 continue;
@@ -374,6 +385,7 @@ impl WeeklyUi {
                                     group,
                                     &self.summary_overrides,
                                     &mut override_updates,
+                                    &mut override_resets,
                                 );
                             }
                             ui.add_space(4.0);
@@ -470,6 +482,11 @@ impl WeeklyUi {
             self.summary_overrides.insert(key, value);
             self.dirty = true;
         }
+        for key in override_resets {
+            if self.summary_overrides.remove(&key).is_some() {
+                self.dirty = true;
+            }
+        }
         if self.dirty {
             if let Err(error) = self.rebuild(core) {
                 self.error = error;
@@ -524,6 +541,7 @@ fn draw_group(
     group: &WeeklyReportGroup,
     overrides: &HashMap<String, String>,
     updates: &mut Vec<(String, String)>,
+    resets: &mut Vec<String>,
 ) {
     let color = if group.is_unassigned {
         theme::muted()
@@ -595,17 +613,32 @@ fn draw_group(
                 updates.push((group.override_key.clone(), summary.clone()));
             }
             ui.add_space(6.0);
-            if ui_kit::button(
-                ui,
-                "复制本组小结",
-                Some(Icon::Copy),
-                ButtonVariant::Secondary,
-                ButtonSize::Xs,
-            )
-            .clicked()
-            {
-                ui.ctx().copy_text(summary.clone());
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                if ui_kit::button(
+                    ui,
+                    "复制本组小结",
+                    Some(Icon::Copy),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Xs,
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(summary.clone());
+                }
+                if overrides.contains_key(&group.override_key)
+                    && ui_kit::button(
+                        ui,
+                        "恢复默认",
+                        Some(Icon::RotateCcw),
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
+                {
+                    resets.push(group.override_key.clone());
+                }
+            });
         });
     ui.add_space(8.0);
 }

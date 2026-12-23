@@ -1172,6 +1172,15 @@ impl Core {
                 message: "撤销已过期".into(),
             };
         };
+        if entry.deadline <= Instant::now() {
+            if let UndoKind::Task(snapshot) = &entry.kind {
+                self.finalize_deleted_task(snapshot);
+            }
+            return UndoResult {
+                ok: false,
+                message: "撤销已过期".into(),
+            };
+        }
         match entry.kind {
             UndoKind::Task(snapshot) => match self.restore_deleted_task(&snapshot) {
                 Ok(_) => UndoResult {

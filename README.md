@@ -112,7 +112,25 @@ TaskMind 的纯 Rust 重写工程（egui / eframe），旧版位于 `../TaskMind
 - 自动下载：发现新版本后可点击「下载并安装更新」。安装版（`%LOCALAPPDATA%\Programs\TaskMind-RS`）下载对应 `TaskMind-<version>-x64.exe` 安装包；绿色便携版下载 `TaskMind-<version>-portable.exe`；下载完成后按 GitHub Release 提供的 SHA256 摘要校验。
 - 安装：下载成功后按钮切换为「重启并安装更新」，经用户确认后退出应用；辅助脚本等待进程退出后静默安装（安装版）或替换当前 exe（便携版）并重新启动。更新不会在后台静默安装。
 - 失败兜底：下载、校验或安装失败时保留「打开发布页」手动下载入口，不影响应用正常使用与启动。
-- 签名：当前发布产物未配置代码签名证书，Windows 可能提示 SmartScreen / 未知发布者；界面会明确提示。后续获得证书后需对 `TaskMind.exe` 与 NSIS 安装包进行 Authenticode 签名，再通过 GitHub Release 发布。
+- 签名：当前发布产物未配置代码签名证书，Windows 可能提示 SmartScreen / 未知发布者；界面会明确提示。发布脚本 `packaging/sign-release.ps1` 已准备好，未配置证书时跳过签名步骤即可。
+- 签名脚本：调用 Windows SDK 的 `signtool.exe`，使用 SHA-256 文件摘要与 RFC 3161 时间戳（默认 `http://timestamp.digicert.com`），签名后执行 `signtool verify /pa /v`。证书二选一：
+  - 证书存储：`.\packaging\sign-release.ps1 -Thumbprint <SHA1> [-CertStore CurrentUser|LocalMachine] [-CertStoreName My]`
+  - PFX 文件：`.\packaging\sign-release.ps1 -PfxPath .\cert.pfx -PfxPassword $env:TASKMIND_SIGN_PFX_PASSWORD`（未传 `-PfxPassword` 时读取 `TASKMIND_SIGN_PFX_PASSWORD`）
+  - 默认签名 `target\release\taskmind-app.exe`、`release\TaskMind-<version>-portable.exe`、`release\TaskMind-<version>-x64.exe`；可用 `-AppOnly` / `-ReleaseOnly` / `-Files` 限定范围，`-SkipVerify` 跳过校验，`-SignToolPath` 指定 `signtool.exe`。若本机执行策略阻止脚本运行，可改用 `powershell -ExecutionPolicy Bypass -File packaging\sign-release.ps1 ...`。
+- 含签名的发布顺序：`cargo build --release -p taskmind-app` → `.\packaging\sign-release.ps1 -AppOnly`（先签内置 exe）→ 复制/压缩绿色版 → `makensis packaging\installer.nsi`（内嵌已签名 exe）→ `.\packaging\sign-release.ps1 -ReleaseOnly`（签安装包）→ 重新生成 `release\SHA256SUMS.txt`。自动更新下载校验基于 GitHub Release 的 SHA256 摘要，未签名发布不受影响。
+
+### AI 识别诊断与真实 E2E
+
+- 添加任务 AI 识别失败（网络/接口错误、未识别到任务、线程中断）时，会在 `%APPDATA%\TaskMind\diagnostics\ai-error-<时间>-<短ID>\` 保存 `diagnostic.json`（时间、版本、错误码/信息、是否配置 Key、provider/baseUrl/model、截图数量与文件名）及当时提交的截图副本，不包含 API Key；界面错误区展示诊断路径。
+- 真实 AI 端到端测试默认忽略，设置环境变量后运行（Git Bash 示例）：
+
+  ```bash
+  TASKMIND_AI_KEY=... TASKMIND_AI_E2E_IMAGE=path/to/screenshot.png \
+    cargo test -p taskmind-core --test ai_live -- --ignored --nocapture
+  ```
+
+  可选 `TASKMIND_AI_BASE_URL`、`TASKMIND_AI_MODEL` 覆盖默认端点与模型；失败会自动写诊断包并打印路径。
+- 离线回归覆盖 AI 瞬时失败自动重试一次与诊断包内容（`crates/core/tests/services.rs`）。
 
 评估与路线见 `../../doc/ai/02-Rust 全量重写评估.html`。
 

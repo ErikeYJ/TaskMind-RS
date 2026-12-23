@@ -31,7 +31,9 @@ use taskmind_core::status::{can_perform_action, default_view_for_task, sort_task
 
 use crate::theme;
 use crate::ui_kit::{self, ButtonSize, ButtonVariant, Icon};
-use crate::add_task::{AddDialog, AddDialogAction};
+use crate::add_task::{
+    draw_inline_project_form, AddDialog, AddDialogAction, InlineProjectAction, InlineProjectState,
+};
 use crate::export_ui::{ExportAction, ExportUi};
 use crate::media::{self, ImageCache, IntakeOutcome, IntakeTarget};
 use crate::screenshots::{self, DeleteConfirmOutcome, LightboxOutcome, LightboxState};
@@ -92,6 +94,83 @@ fn status_tone(status: TaskStatus) -> theme::Tone {
         TaskStatus::Suspended => theme::Tone::Plum,
         TaskStatus::Done => theme::Tone::Success,
     }
+}
+
+fn highlighted_layout_job(
+    text: &str,
+    query: &str,
+    font_id: egui::FontId,
+    color: Color32,
+    max_width: f32,
+    max_rows: usize,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = max_width;
+    job.wrap.max_rows = max_rows;
+    job.wrap.break_anywhere = true;
+    let base = egui::TextFormat {
+        font_id: font_id.clone(),
+        color,
+        ..Default::default()
+    };
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() || text.is_empty() {
+        job.append(text, 0.0, base);
+        return job;
+    }
+    let mut lower = String::with_capacity(text.len());
+    let mut map: Vec<(usize, usize)> = Vec::new();
+    for (original_index, ch) in text.char_indices() {
+        map.push((lower.len(), original_index));
+        for lowered in ch.to_lowercase() {
+            lower.push(lowered);
+        }
+    }
+    map.push((lower.len(), text.len()));
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (start, _) in lower.match_indices(&needle) {
+        let end = start + needle.len();
+        let original_start = map
+            .iter()
+            .rev()
+            .find(|(lower_index, _)| *lower_index <= start)
+            .map(|(_, original)| *original)
+            .unwrap_or(0);
+        let original_end = map
+            .iter()
+            .find(|(lower_index, _)| *lower_index >= end)
+            .map(|(_, original)| *original)
+            .unwrap_or(text.len());
+        if original_start < original_end
+            && ranges
+                .last()
+                .is_none_or(|(_, last_end)| original_start >= *last_end)
+        {
+            ranges.push((original_start, original_end));
+        }
+    }
+    let highlight = egui::TextFormat {
+        font_id,
+        color: theme::primary(),
+        ..Default::default()
+    };
+    let mut cursor = 0;
+    for (start, end) in ranges {
+        if start > cursor {
+            job.append(&text[cursor..start], 0.0, base.clone());
+        }
+        job.append(&text[start..end], 0.0, highlight.clone());
+        cursor = end;
+    }
+    if cursor < text.len() {
+        job.append(&text[cursor..], 0.0, base);
+    }
+    job
+}
+
+fn search_snippet(text: &str) -> String {
+    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&compact, 90)
 }
 
 fn truncate_chars(text: &str, limit: usize) -> String {
@@ -169,6 +248,7 @@ struct TaskForm {
     repeat: Option<RepeatRule>,
     error: String,
     focus_title: bool,
+    inline_project: InlineProjectState,
 }
 
 struct ProjectForm {
@@ -221,11 +301,14 @@ pub struct MainUi {
     image_cache: ImageCache,
     lightbox: Option<LightboxState>,
     confirm_delete_screenshot: Option<ScreenshotMeta>,
+    batch_delete_confirm: Option<Vec<String>>,
+    checklist_complete_prompt: Option<String>,
     search_open: bool,
     intake_tx: Sender<IntakeOutcome>,
     intake_rx: Receiver<IntakeOutcome>,
     search_query: String,
     search_results: Vec<Task>,
+    search_selected: usize,
     focus_search: bool,
 
     selection_mode: bool,
@@ -318,11 +401,14 @@ impl MainUi {
             image_cache: ImageCache::default(),
             lightbox: None,
             confirm_delete_screenshot: None,
+            batch_delete_confirm: None,
+            checklist_complete_prompt: None,
             intake_tx,
             intake_rx,
             search_open: false,
             search_query: String::new(),
             search_results: Vec::new(),
+            search_selected: 0,
             focus_search: false,
             selection_mode: false,
             selected: HashSet::new(),
@@ -519,10 +605,15 @@ impl MainUi {
     }
 
     fn toast(&mut self, text: impl Into<String>, tone: ToastTone) {
+        let duration_ms = if self.undo_tokens.is_empty() {
+            3000
+        } else {
+            UNDO_TIMEOUT_MS
+        };
         self.toast_msg = Some(ToastMsg {
             text: text.into(),
             tone,
-            until: Instant::now() + Duration::from_secs(3),
+            until: Instant::now() + Duration::from_millis(duration_ms),
         });
     }
 
@@ -737,6 +828,7 @@ impl MainUi {
             repeat: task.repeat_rule,
             error: String::new(),
             focus_title: true,
+            inline_project: InlineProjectState::default(),
         });
     }
 
@@ -820,13 +912,7 @@ impl MainUi {
         }
     }
 
-    fn batch_delete(&mut self) {
-        let ids: Vec<String> = self
-            .tasks
-            .iter()
-            .filter(|task| self.selected.contains(&task.id))
-            .map(|task| task.id.clone())
-            .collect();
+    fn batch_delete(&mut self, ids: Vec<String>) {
         if ids.is_empty() {
             return;
         }
@@ -1103,6 +1189,7 @@ impl MainUi {
             if self.search_open {
                 self.search_query.clear();
                 self.search_results.clear();
+                self.search_selected = 0;
                 self.focus_search = true;
             }
         }
@@ -1111,6 +1198,10 @@ impl MainUi {
                 self.lightbox = None;
             } else if self.confirm_delete_screenshot.is_some() {
                 self.confirm_delete_screenshot = None;
+            } else if self.batch_delete_confirm.is_some() {
+                self.batch_delete_confirm = None;
+            } else if self.checklist_complete_prompt.is_some() {
+                self.checklist_complete_prompt = None;
             } else if self.weekly.open {
                 self.weekly.open = false;
             } else if self.export.open {
@@ -1163,6 +1254,8 @@ impl MainUi {
         self.show_project_form(&ctx);
         self.show_search(&ctx);
         self.show_screenshot_confirm(&ctx);
+        self.show_batch_delete_confirm(&ctx);
+        self.show_checklist_complete_prompt(&ctx);
         self.show_lightbox(&ctx);
         match self.weekly.show(&ctx, &self.core) {
             WeeklyAction::Notice(message, is_error) => {
@@ -1942,7 +2035,14 @@ impl MainUi {
             self.run_batch_project(project_id);
         }
         if batch_delete {
-            self.batch_delete();
+            let ids: Vec<String> = tasks
+                .iter()
+                .filter(|task| self.selected.contains(&task.id))
+                .map(|task| task.id.clone())
+                .collect();
+            if !ids.is_empty() {
+                self.batch_delete_confirm = Some(ids);
+            }
         }
 
         let projects = self.projects.clone();
@@ -2112,6 +2212,10 @@ impl MainUi {
             return;
         };
         let project = self.project_by_id(task.project_id.as_deref()).cloned();
+        let repeat_next_task = task
+            .repeat_next_task_id
+            .as_deref()
+            .and_then(|id| self.core.get_task(id).ok().flatten());
 
         let mut close_clicked = false;
         let mut action: Option<TaskAction> = None;
@@ -2121,6 +2225,8 @@ impl MainUi {
         let mut add_checklist = false;
         let mut snooze_action: Option<Option<SnoozeOption>> = None;
         let mut shot_outcome: Option<screenshots::ScreenshotOutcome> = None;
+        let mut open_next_task: Option<String> = None;
+        let mut prompt_checklist_complete = false;
 
         // Header
         ui.horizontal_wrapped(|ui| {
@@ -2375,7 +2481,13 @@ impl MainUi {
                     if show_repeat && show_snooze {
                         ui.columns(2, |cols| {
                             if let Some(rule) = task.repeat_rule {
-                                detail_repeat_card(&mut cols[0], rule);
+                                detail_repeat_card(
+                                    &mut cols[0],
+                                    rule,
+                                    repeat_next_task.as_ref(),
+                                    task.repeat_next_task_id.as_deref(),
+                                    &mut open_next_task,
+                                );
                             }
                             detail_snooze_card(
                                 &mut cols[1],
@@ -2384,7 +2496,13 @@ impl MainUi {
                             );
                         });
                     } else if let Some(rule) = task.repeat_rule {
-                        detail_repeat_card(ui, rule);
+                        detail_repeat_card(
+                            ui,
+                            rule,
+                            repeat_next_task.as_ref(),
+                            task.repeat_next_task_id.as_deref(),
+                            &mut open_next_task,
+                        );
                     } else {
                         detail_snooze_card(ui, &task, &mut snooze_action);
                     }
@@ -2532,6 +2650,18 @@ impl MainUi {
                                             Sense::click(),
                                         );
                                         if check_resp.clicked() {
+                                            let turning_done = !item.done;
+                                            let all_others_done = task
+                                                .checklist
+                                                .iter()
+                                                .all(|other| other.id == item.id || other.done);
+                                            if turning_done
+                                                && !task.checklist.is_empty()
+                                                && all_others_done
+                                                && task.status != TaskStatus::Done
+                                            {
+                                                prompt_checklist_complete = true;
+                                            }
                                             checklist_ops.push(ChecklistOp::Toggle(
                                                 item.id.clone(),
                                                 !item.done,
@@ -2845,6 +2975,9 @@ impl MainUi {
                 if let Some(id) = self.detail_id.clone() {
                     self.load_detail(&id);
                 }
+                if prompt_checklist_complete {
+                    self.checklist_complete_prompt = Some(task.id.clone());
+                }
             }
         }
         if let Some(outcome) = shot_outcome {
@@ -2863,6 +2996,9 @@ impl MainUi {
             if let Some(shot) = outcome.delete_request {
                 self.confirm_delete_screenshot = Some(shot);
             }
+        }
+        if let Some(next_id) = open_next_task {
+            self.open_task(&next_id);
         }
     }
 
@@ -2940,6 +3076,22 @@ impl MainUi {
                 self.add_dialog = Some(dialog);
             }
             AddDialogAction::Cancel => {}
+            AddDialogAction::CreateProject { name, color } => {
+                match self.core.create_project(CreateProjectInput {
+                    name,
+                    color: Some(color),
+                }) {
+                    Ok(project) => {
+                        dialog.on_project_created(project.id);
+                        self.refresh();
+                        self.add_dialog = Some(dialog);
+                    }
+                    Err(error) => {
+                        dialog.set_project_error(error.0);
+                        self.add_dialog = Some(dialog);
+                    }
+                }
+            }
             AddDialogAction::PickFiles => {
                 self.add_dialog = Some(dialog);
                 if let Some(paths) = rfd::FileDialog::new()
@@ -3021,6 +3173,76 @@ impl MainUi {
         }
     }
 
+    fn show_checklist_complete_prompt(&mut self, ctx: &Context) {
+        let Some(task_id) = self.checklist_complete_prompt.clone() else {
+            return;
+        };
+        let task = self.core.get_task(&task_id).ok().flatten();
+        if task.as_ref().is_none_or(|task| task.status == TaskStatus::Done) {
+            self.checklist_complete_prompt = None;
+            return;
+        }
+        let title = task.map(|task| task.title).unwrap_or_default();
+        let mut confirm = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(Id::unique("tm_checklist_complete_prompt"))
+            .frame(modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(430.0);
+                ui.label(
+                    RichText::new("全部子项已完成")
+                        .font(ui_kit::display(21.0))
+                        .color(theme::fg()),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!(
+                        "「{title}」的所有检查清单子项已勾选，是否将任务标记为完成？"
+                    ))
+                    .size(13.0)
+                    .color(theme::fg()),
+                );
+                ui.add_space(12.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::button(
+                            ui,
+                            "标记完成",
+                            Some(Icon::Check),
+                            ButtonVariant::Primary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            confirm = true;
+                        }
+                        if ui_kit::button(
+                            ui,
+                            "暂不",
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+        if modal.backdrop_response.clicked() {
+            cancel = true;
+        }
+        if confirm {
+            self.checklist_complete_prompt = None;
+            self.run_action(&task_id, TaskAction::Complete);
+        } else if cancel {
+            self.checklist_complete_prompt = None;
+        }
+    }
+
     fn show_screenshot_confirm(&mut self, ctx: &Context) {
         let Some(shot) = self.confirm_delete_screenshot.clone() else {
             return;
@@ -3044,6 +3266,71 @@ impl MainUi {
         }
     }
 
+    fn show_batch_delete_confirm(&mut self, ctx: &Context) {
+        let Some(ids) = self.batch_delete_confirm.clone() else {
+            return;
+        };
+        let count = ids.len();
+        let mut confirm = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(Id::unique("tm_batch_delete_confirm"))
+            .frame(modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(
+                    RichText::new("删除选中的任务？")
+                        .font(ui_kit::display(21.0))
+                        .color(theme::fg()),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!(
+                        "将删除 {count} 个任务，删除后可在 10 秒内撤销。"
+                    ))
+                    .size(13.0)
+                    .color(theme::fg()),
+                );
+                ui.add_space(12.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::button(
+                            ui,
+                            "删除",
+                            Some(Icon::Trash2),
+                            ButtonVariant::Danger,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            confirm = true;
+                        }
+                        if ui_kit::button(
+                            ui,
+                            "取消",
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+        if modal.backdrop_response.clicked() {
+            cancel = true;
+        }
+        if confirm {
+            self.batch_delete_confirm = None;
+            self.batch_delete(ids);
+        } else if cancel {
+            self.batch_delete_confirm = None;
+        }
+    }
+
     // ---------------- 弹窗 ----------------
 
     fn show_task_form(&mut self, ctx: &Context) {
@@ -3061,6 +3348,7 @@ impl MainUi {
         };
         let mut keep = true;
         let mut submit = false;
+        let mut project_create: Option<(String, String)> = None;
 
         egui::Modal::new(Id::unique("tm_task_form"))
             .frame(modal_frame())
@@ -3137,6 +3425,27 @@ impl MainUi {
                         } else {
                             Some(projects[index - 1].id.clone())
                         };
+                    }
+                    if !form.inline_project.open {
+                        right.add_space(4.0);
+                        if ui_kit::button(
+                            right,
+                            "新建项目",
+                            Some(Icon::Plus),
+                            ButtonVariant::Ghost,
+                            ButtonSize::Xs,
+                        )
+                        .clicked()
+                        {
+                            form.inline_project.start();
+                        }
+                    } else {
+                        right.add_space(6.0);
+                        if let InlineProjectAction::Create { name, color } =
+                            draw_inline_project_form(right, "tm_task_edit", &mut form.inline_project)
+                        {
+                            project_create = Some((name, color));
+                        }
                     }
                 });
                 ui.add_space(10.0);
@@ -3253,6 +3562,20 @@ impl MainUi {
                 });
             });
 
+        if let Some((name, color)) = project_create {
+            match self.core.create_project(CreateProjectInput {
+                name,
+                color: Some(color),
+            }) {
+                Ok(project) => {
+                    form.project_id = Some(project.id);
+                    form.inline_project.created();
+                    self.refresh();
+                    self.toast("项目已创建", ToastTone::Success);
+                }
+                Err(error) => form.inline_project.set_error(error.0),
+            }
+        }
         if submit {
             match self.save_task_form(&mut form) {
                 Ok(()) => keep = false,
@@ -3277,6 +3600,8 @@ impl MainUi {
         let mut keep = true;
         let mut submit = false;
         let mut delete = false;
+        let mut move_up = false;
+        let mut move_down = false;
 
         egui::Modal::new(Id::unique("tm_project_form"))
             .frame(modal_frame())
@@ -3337,6 +3662,41 @@ impl MainUi {
                         }
                     }
                 });
+                if editing_id.is_some() && !form.archived {
+                    ui.add_space(10.0);
+                    ui_kit::field_label(ui, "排序");
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if ui_kit::button(
+                            ui,
+                            "上移",
+                            Some(Icon::ArrowUp),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Xs,
+                        )
+                        .clicked()
+                        {
+                            move_up = true;
+                        }
+                        if ui_kit::button(
+                            ui,
+                            "下移",
+                            Some(Icon::ArrowDown),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Xs,
+                        )
+                        .clicked()
+                        {
+                            move_down = true;
+                        }
+                        ui.label(
+                            RichText::new("在同一置顶分组内调整侧栏顺序")
+                                .size(11.5)
+                                .color(theme::muted()),
+                        );
+                    });
+                }
                 ui.add_space(10.0);
                 ui.checkbox(&mut form.pinned, "置顶项目");
                 if form.id.is_some() {
@@ -3396,6 +3756,18 @@ impl MainUi {
                 Err(message) => form.error = message,
             }
         }
+        if move_up || move_down {
+            if let Some(id) = editing_id.clone() {
+                let direction = if move_up { "up" } else { "down" };
+                match self.core.move_project(&id, direction) {
+                    Ok(()) => {
+                        self.refresh();
+                        self.toast("项目顺序已更新", ToastTone::Success);
+                    }
+                    Err(error) => form.error = error.0,
+                }
+            }
+        }
         if delete {
             if let Some(id) = editing_id {
                 self.delete_project(&id);
@@ -3418,17 +3790,39 @@ impl MainUi {
         let archived = self.archived_projects.clone();
         let mut close = false;
         let mut open_id: Option<String> = None;
+        if !results.is_empty() {
+            let (up, down, enter) = ctx.input(|input| {
+                (
+                    input.key_pressed(egui::Key::ArrowUp),
+                    input.key_pressed(egui::Key::ArrowDown),
+                    input.key_pressed(egui::Key::Enter),
+                )
+            });
+            if down {
+                self.search_selected = (self.search_selected + 1).min(results.len() - 1);
+            }
+            if up {
+                self.search_selected = self.search_selected.saturating_sub(1);
+            }
+            if enter {
+                let index = self.search_selected.min(results.len() - 1);
+                open_id = Some(results[index].id.clone());
+            }
+        }
+        let selected_index = self.search_selected.min(results.len().saturating_sub(1));
+        let mut heading_id = Id::NULL;
 
         let modal = egui::Modal::new(Id::unique("tm_search_modal"))
             .frame(modal_frame())
             .show(ctx, |ui| {
-                ui.set_width(600.0);
+                ui.set_width(640.0);
                 ui.horizontal(|ui| {
-                    ui.label(
+                    let heading = ui.label(
                         RichText::new("搜索任务")
                             .font(ui_kit::display(23.0))
                             .color(theme::fg()),
                     );
+                    heading_id = heading.id;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui_kit::button(
                             ui,
@@ -3443,18 +3837,25 @@ impl MainUi {
                         }
                     });
                 });
-                ui.add_space(8.0);
+                ui.add_space(6.0);
                 let resp = ui_kit::text_input(
                     ui,
                     Id::unique("tm_search_input"),
                     &mut query,
                     "搜索标题、内容、客户、备注或项目名…",
                     f32::INFINITY,
-                );
+                )
+                .labelled_by(heading_id);
                 if focus {
                     resp.request_focus();
                 }
-                ui.add_space(8.0);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("搜索范围：全部任务（不受当前视图和项目筛选影响）")
+                        .size(11.5)
+                        .color(theme::faint()),
+                );
+                ui.add_space(6.0);
                 if query.trim().is_empty() {
                     ui.label(
                         RichText::new("输入关键词开始搜索")
@@ -3469,16 +3870,20 @@ impl MainUi {
                     );
                 } else {
                     ui.label(
-                        RichText::new(format!("找到 {} 个任务", results.len()))
-                            .size(11.5)
-                            .color(theme::muted()),
+                        RichText::new(format!(
+                            "找到 {} 个任务 · ↑/↓ 选择 · Enter 打开",
+                            results.len()
+                        ))
+                        .size(11.5)
+                        .color(theme::muted()),
                     );
                     ui.add_space(4.0);
                     ScrollArea::vertical()
                         .max_height(380.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            for task in &results {
+                            for (index, task) in results.iter().enumerate() {
+                                let selected = index == selected_index;
                                 let project_name = task
                                     .project_id
                                     .as_ref()
@@ -3489,42 +3894,128 @@ impl MainUi {
                                             .or_else(|| archived.iter().find(|p| &p.id == id))
                                     })
                                     .map(|p| p.name.clone());
-                                ui.push_id(task.id.clone(), |ui| {
-                                    Frame::new()
-                                        .fill(theme::surface())
-                                        .stroke(Stroke::new(1.0, theme::border()))
-                                        .corner_radius(12.0)
-                                        .inner_margin(Margin::symmetric(12, 9))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                if ui
-                                                    .add(
-                                                        egui::Label::new(
-                                                            RichText::new(&task.title)
-                                                                .size(13.5)
-                                                                .family(ui_kit::medium_family())
-                                                                .color(theme::fg()),
-                                                        )
-                                                        .sense(Sense::click()),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    open_id = Some(task.id.clone());
-                                                }
-                                                let (fg, bg) = status_badge_colors(task.status);
-                                                badge(ui, task.status.label(), fg, bg);
-                                                if let Some(name) = project_name {
-                                                    badge(
-                                                        ui,
-                                                        &name,
-                                                        theme::muted(),
-                                                        theme::surface_soft(),
-                                                    );
-                                                }
-                                            });
+                                let frame = Frame::new()
+                                    .fill(if selected {
+                                        theme::primary_soft()
+                                    } else {
+                                        theme::surface()
+                                    })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if selected {
+                                            theme::primary()
+                                        } else {
+                                            theme::border()
+                                        },
+                                    ))
+                                    .corner_radius(12.0)
+                                    .inner_margin(Margin::symmetric(12, 10))
+                                    .show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
+                                            let title_job = highlighted_layout_job(
+                                                &task.title,
+                                                &query,
+                                                ui_kit::medium(13.5),
+                                                theme::fg(),
+                                                ui.available_width().max(200.0),
+                                                1,
+                                            );
+                                            ui.add(egui::Label::new(egui::WidgetText::LayoutJob(
+                                                title_job.into(),
+                                            )));
+                                            let (fg, bg) = status_badge_colors(task.status);
+                                            badge(ui, task.status.label(), fg, bg);
+                                            if let Some(name) = project_name {
+                                                badge(
+                                                    ui,
+                                                    &name,
+                                                    theme::muted(),
+                                                    theme::surface_soft(),
+                                                );
+                                            }
+                                            if let Some(client) = task
+                                                .client
+                                                .as_deref()
+                                                .filter(|c| !c.trim().is_empty())
+                                            {
+                                                badge(
+                                                    ui,
+                                                    client,
+                                                    theme::muted(),
+                                                    theme::surface_soft(),
+                                                );
+                                            }
+                                            let due = format_due_label(
+                                                task.due_date.as_deref(),
+                                                task.due_time.as_deref(),
+                                                now_local(),
+                                            );
+                                            let (due_fg, _, _, _) = due_palette(due.tone);
+                                            ui.label(
+                                                RichText::new(due.text)
+                                                    .size(11.5)
+                                                    .color(due_fg),
+                                            );
+                                            if !task.screenshots.is_empty() {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "截图 {}",
+                                                        task.screenshots.len()
+                                                    ))
+                                                    .size(11.5)
+                                                    .color(theme::muted()),
+                                                );
+                                            }
                                         });
+                                        let source = if !task.content.trim().is_empty() {
+                                            task.content.trim()
+                                        } else if !task.notes.trim().is_empty() {
+                                            task.notes.trim()
+                                        } else {
+                                            ""
+                                        };
+                                        if !source.is_empty() {
+                                            ui.add_space(3.0);
+                                            let snippet = search_snippet(source);
+                                            let job = highlighted_layout_job(
+                                                &snippet,
+                                                &query,
+                                                ui_kit::font(12.0),
+                                                theme::muted(),
+                                                ui.available_width(),
+                                                2,
+                                            );
+                                            ui.add(egui::Label::new(egui::WidgetText::LayoutJob(
+                                                job.into(),
+                                            ))
+                                            .wrap());
+                                        }
+                                    });
+                                let row_response = ui.interact(
+                                    frame.response.rect,
+                                    ui.make_persistent_id(("tm_search_result", task.id.as_str())),
+                                    Sense::click(),
+                                );
+                                if selected {
+                                    row_response.scroll_to_me(Some(Align::Center));
+                                }
+                                if row_response.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                row_response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::Button,
+                                        true,
+                                        &task.title,
+                                    )
                                 });
+                                let row_response = row_response.accessible_name(task.title.clone());
+                                if row_response.clicked() {
+                                    open_id = Some(task.id.clone());
+                                }
                                 ui.add_space(6.0);
+                                let _ = index;
                             }
                         });
                 }
@@ -3532,7 +4023,7 @@ impl MainUi {
                 ui_kit::hairline(ui, theme::border());
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("按 Esc 关闭")
+                    RichText::new("↑/↓ 选择 · Enter 打开 · Esc 关闭")
                         .size(11.5)
                         .color(theme::faint()),
                 );
@@ -3540,7 +4031,11 @@ impl MainUi {
 
         if query != self.search_query {
             self.search_query = query;
-            self.search_results = self.core.search_tasks(&self.search_query).unwrap_or_default();
+            self.search_results = self
+                .core
+                .search_tasks(&self.search_query)
+                .unwrap_or_default();
+            self.search_selected = 0;
         }
         self.focus_search = false;
         if let Some(id) = open_id {
@@ -3607,6 +4102,13 @@ impl MainUi {
         if undo_clicked {
             self.do_undo();
         }
+    }
+}
+
+impl Drop for MainUi {
+    fn drop(&mut self) {
+        // 应用退出时撤销窗口结束：保留删除结果并清理待删任务截图。
+        self.core.undo_dispose();
     }
 }
 
@@ -3730,7 +4232,13 @@ fn detail_section_header(ui: &mut Ui, icon: Option<Icon>, label: &str) {
     });
 }
 
-fn detail_repeat_card(ui: &mut Ui, rule: RepeatRule) {
+fn detail_repeat_card(
+    ui: &mut Ui,
+    rule: RepeatRule,
+    next_task: Option<&Task>,
+    next_task_id: Option<&str>,
+    open_next: &mut Option<String>,
+) {
     Frame::new()
         .fill(theme::surface())
         .stroke(Stroke::new(1.0, theme::border()))
@@ -3747,13 +4255,39 @@ fn detail_repeat_card(ui: &mut Ui, rule: RepeatRule) {
             ui.add_space(8.0);
             ui_kit::text(ui, rule.label(), 14.0, false, theme::fg());
             ui.add_space(4.0);
-            ui_kit::text(
-                ui,
-                "完成后会自动生成下一次任务",
-                12.0,
-                false,
-                theme::muted(),
-            );
+            if let Some(next) = next_task {
+                ui.label(
+                    RichText::new(format!("下一次任务：{}", next.title))
+                        .size(12.5)
+                        .color(theme::fg()),
+                );
+                ui.add_space(4.0);
+                if ui_kit::button(
+                    ui,
+                    "查看下一次任务",
+                    None,
+                    ButtonVariant::Secondary,
+                    ButtonSize::Xs,
+                )
+                .clicked()
+                {
+                    *open_next = Some(next.id.clone());
+                }
+            } else if next_task_id.is_some() {
+                ui.label(
+                    RichText::new("下一次任务已被删除")
+                        .size(12.0)
+                        .color(theme::danger()),
+                );
+            } else {
+                ui_kit::text(
+                    ui,
+                    "完成后会自动生成下一次任务",
+                    12.0,
+                    false,
+                    theme::muted(),
+                );
+            }
         });
 }
 
@@ -4766,6 +5300,34 @@ mod headless_tests {
             });
         harness.step();
         harness.run_steps(2);
+    }
+
+    fn press_ctrl_k(harness: &mut Harness<'_, MainUi>) {
+        let modifiers = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::ModifiersChanged(modifiers));
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::K,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        harness.step();
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::K,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        });
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        harness.run_steps(3);
     }
 
     fn png_data_url(seed: u8) -> String {
@@ -5964,6 +6526,615 @@ mod headless_tests {
             .map(|mut entries| entries.next().is_none())
             .unwrap_or(true);
         assert!(empty, "校验失败应清理暂存目录");
+    }
+
+
+    #[test]
+    fn add_dialog_inline_new_project_creates_and_selects_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui_state = make_ui(dir.path().to_path_buf());
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            buttons.first().expect("add button").click();
+        }
+        harness.run_steps(6);
+        assert!(harness.state().add_dialog.is_some());
+        {
+            let title = harness.get_by_label("任务名称");
+            title.click();
+        }
+        harness.step();
+        {
+            let title = harness.get_by_label("任务名称");
+            title.type_text("内联项目任务");
+        }
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "新建项目")
+                .collect();
+            buttons.last().expect("inline project toggle").click();
+        }
+        harness.run_steps(3);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "新建项目");
+            input.focus();
+        }
+        harness.run_steps(1);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "新建项目");
+            input.type_text("现场项目");
+        }
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "创建")
+                .collect();
+            buttons.last().expect("create project button").click();
+        }
+        harness.run_steps(4);
+        let projects = harness.state().core.list_projects(false).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].name, "现场项目");
+        let project_id = projects[0].id.clone();
+        assert!(harness.state().add_dialog.is_some(), "创建项目后添加弹窗应保持打开");
+        {
+            let submit_buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            submit_buttons.last().expect("submit").click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().add_dialog.is_none(), "保存成功后应关闭添加弹窗");
+        let tasks = harness.state().core.list_all_tasks().unwrap();
+        assert_eq!(tasks.len(), 1, "标题与已建项目选择应保留");
+        assert_eq!(tasks[0].title, "内联项目任务");
+        assert_eq!(tasks[0].project_id.as_deref(), Some(project_id.as_str()));
+
+        // 重名项目应在内联表单内提示错误，且不关闭弹窗
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            buttons.first().expect("add button").click();
+        }
+        harness.run_steps(6);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "新建项目")
+                .collect();
+            buttons.last().expect("inline project toggle").click();
+        }
+        harness.run_steps(3);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "新建项目");
+            input.focus();
+        }
+        harness.run_steps(1);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "新建项目");
+            input.type_text("现场项目");
+        }
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "创建")
+                .collect();
+            buttons.last().expect("create project button").click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().add_dialog.is_some());
+        assert_eq!(harness.state().core.list_projects(false).unwrap().len(), 1);
+        assert!(harness.query_by_label("项目名称已存在").is_some());
+    }
+
+    #[test]
+    fn project_form_move_up_down_reorders_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let a = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "项目A".to_string(),
+                color: Some("#2563eb".to_string()),
+            })
+            .unwrap();
+        let b = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "项目B".to_string(),
+                color: Some("#0d9488".to_string()),
+            })
+            .unwrap();
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "编辑项目：项目B")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().project_form.is_some());
+        assert!(harness.query_by_label("排序").is_some());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "上移")
+                .click();
+        }
+        harness.run_steps(4);
+        let order: Vec<String> = harness
+            .state()
+            .core
+            .list_projects(false)
+            .unwrap()
+            .into_iter()
+            .map(|project| project.id)
+            .collect();
+        assert_eq!(order, vec![b.id.clone(), a.id.clone()]);
+        assert!(harness
+            .state()
+            .toast_msg
+            .as_ref()
+            .is_some_and(|toast| toast.text.contains("项目顺序已更新")));
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "下移")
+                .click();
+        }
+        harness.run_steps(4);
+        let order: Vec<String> = harness
+            .state()
+            .core
+            .list_projects(false)
+            .unwrap()
+            .into_iter()
+            .map(|project| project.id)
+            .collect();
+        assert_eq!(order, vec![a.id.clone(), b.id.clone()]);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "取消")
+                .collect();
+            buttons.last().expect("project cancel").click();
+        }
+        harness.run_steps(3);
+        assert!(harness.state().project_form.is_none());
+    }
+
+    #[test]
+    fn batch_delete_requires_confirm_and_supports_undo_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "删除A".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "删除B".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "多选")
+                .click();
+        }
+        harness.run_steps(2);
+        {
+            harness.get_by_label("选择任务 删除A").click();
+        }
+        harness.run_steps(2);
+        {
+            harness.get_by_label("选择任务 删除B").click();
+        }
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "删除")
+                .collect();
+            buttons.last().expect("batch delete button").click();
+        }
+        harness.run_steps(3);
+        assert!(harness.query_by_label("删除选中的任务？").is_some());
+        assert!(harness
+            .query_by_label("将删除 2 个任务，删除后可在 10 秒内撤销。")
+            .is_some());
+        assert_eq!(harness.state().core.list_all_tasks().unwrap().len(), 2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "取消")
+                .collect();
+            buttons.last().expect("batch delete cancel").click();
+        }
+        harness.run_steps(3);
+        assert!(harness.state().batch_delete_confirm.is_none());
+        assert_eq!(
+            harness.state().core.list_all_tasks().unwrap().len(),
+            2,
+            "取消确认后任务应保留"
+        );
+
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "删除")
+                .collect();
+            buttons.last().expect("batch delete button").click();
+        }
+        harness.run_steps(3);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "删除")
+                .collect();
+            buttons.last().expect("confirm batch delete").click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().core.list_all_tasks().unwrap().is_empty());
+        assert!(!harness.state().undo_tokens.is_empty());
+        let undo_remaining = harness
+            .state()
+            .undo_until
+            .expect("undo deadline")
+            .saturating_duration_since(Instant::now());
+        assert!(
+            undo_remaining >= Duration::from_secs(8),
+            "批量删除撤销期应为 10 秒，剩余 {undo_remaining:?}"
+        );
+        assert!(harness
+            .state()
+            .toast_msg
+            .as_ref()
+            .is_some_and(|toast| toast.text.contains("已删除 2 个任务")));
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "撤销")
+                .click();
+        }
+        harness.run_steps(4);
+        assert_eq!(harness.state().core.list_all_tasks().unwrap().len(), 2);
+        assert!(harness.state().undo_tokens.is_empty());
+    }
+
+    #[test]
+    fn weekly_summary_override_can_reset_to_default_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let project = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "周报重置项目".to_string(),
+                color: Some("#2563eb".to_string()),
+            })
+            .unwrap();
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "周报小结任务".to_string(),
+                project_id: Some(project.id),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .transition(&task.id, TaskAction::Complete)
+            .unwrap();
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "本周总结")
+                .click();
+        }
+        harness.run_steps(8);
+        assert!(harness.query_by_label("本周完成").is_some());
+        assert!(harness.query_by_label("恢复默认").is_none());
+        let default_summary = {
+            let inputs: Vec<_> = harness.get_all_by_role(Role::MultilineTextInput).collect();
+            assert!(!inputs.is_empty(), "周报分组小结输入框应存在");
+            inputs[0].value().expect("default summary value")
+        };
+        {
+            let inputs: Vec<_> = harness.get_all_by_role(Role::MultilineTextInput).collect();
+            inputs[0].focus();
+        }
+        harness.run_steps(1);
+        {
+            let inputs: Vec<_> = harness.get_all_by_role(Role::MultilineTextInput).collect();
+            inputs[0].type_text("（自定义）");
+        }
+        harness.run_steps(5);
+        assert!(harness.query_by_label("恢复默认").is_some());
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "恢复默认")
+                .collect();
+            buttons.first().expect("reset summary button").click();
+        }
+        harness.run_steps(6);
+        assert!(harness.query_by_label("恢复默认").is_none());
+        let restored = {
+            let inputs: Vec<_> = harness.get_all_by_role(Role::MultilineTextInput).collect();
+            inputs[0].value().expect("restored summary value")
+        };
+        assert_eq!(restored, default_summary, "恢复默认后应回到自动生成的小结");
+        assert!(restored.contains("周报小结任务"));
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "自定义范围")
+                .click();
+        }
+        harness.run_steps(6);
+        assert!(harness.query_by_label("范围内完成").is_some());
+        assert!(harness.query_by_label("恢复默认").is_none());
+    }
+
+    #[test]
+    fn repeat_task_detail_shows_and_opens_next_occurrence_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let today = get_today_string(now_local());
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "重复巡检".to_string(),
+                due_date: Some(today),
+                repeat_rule: Some(RepeatRule::Daily),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .transition(&task.id, TaskAction::Complete)
+            .unwrap();
+        let original = ui_state
+            .core
+            .get_task(&task.id)
+            .unwrap()
+            .expect("completed original task");
+        let next_id = original
+            .repeat_next_task_id
+            .clone()
+            .expect("下次任务 id");
+        ui_state.view = TaskView::Completed;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness.get_by_label("重复巡检").click();
+        }
+        harness.run_steps(4);
+        assert_eq!(harness.state().detail_id.as_deref(), Some(task.id.as_str()));
+        assert!(harness.query_by_label("下一次任务：重复巡检").is_some());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "查看下一次任务")
+                .click();
+        }
+        harness.run_steps(4);
+        assert_eq!(
+            harness.state().detail_id.as_deref(),
+            Some(next_id.as_str()),
+            "点击后应打开下一次任务详情"
+        );
+        assert_eq!(
+            harness
+                .state()
+                .detail_task
+                .as_ref()
+                .map(|task| task.title.as_str()),
+            Some("重复巡检")
+        );
+    }
+
+    #[test]
+    fn checklist_completion_prompts_to_complete_task_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "清单任务".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .add_checklist_item(&task.id, "步骤一")
+            .unwrap();
+        ui_state
+            .core
+            .add_checklist_item(&task.id, "步骤二")
+            .unwrap();
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness.get_by_label("清单任务").click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().detail_id.is_some());
+        {
+            harness
+                .get_by_role_and_label(Role::CheckBox, "切换子项 步骤一")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("全部子项已完成").is_none());
+        {
+            harness
+                .get_by_role_and_label(Role::CheckBox, "切换子项 步骤二")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("全部子项已完成").is_some());
+        assert!(harness
+            .query_by_label("「清单任务」的所有检查清单子项已勾选，是否将任务标记为完成？")
+            .is_some());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "暂不")
+                .click();
+        }
+        harness.run_steps(3);
+        assert!(harness.query_by_label("全部子项已完成").is_none());
+        assert_eq!(
+            harness
+                .state()
+                .core
+                .get_task(&task.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            TaskStatus::Todo
+        );
+        // 再次触发完整勾选并确认标记完成
+        {
+            harness
+                .get_by_role_and_label(Role::CheckBox, "切换子项 步骤一")
+                .click();
+        }
+        harness.run_steps(3);
+        {
+            harness
+                .get_by_role_and_label(Role::CheckBox, "切换子项 步骤一")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("全部子项已完成").is_some());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "标记完成")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.query_by_label("全部子项已完成").is_none());
+        assert_eq!(
+            harness
+                .state()
+                .core
+                .get_task(&task.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            TaskStatus::Done
+        );
+    }
+
+    #[test]
+    fn global_search_keyboard_navigation_and_hints_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let project = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "搜索项目".to_string(),
+                color: Some("#2563eb".to_string()),
+            })
+            .unwrap();
+        let exact = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "键盘".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        let second = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "键盘 二号".to_string(),
+                client: Some("华东客户".to_string()),
+                content: Some("消防验收资料".to_string()),
+                project_id: Some(project.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        press_ctrl_k(&mut harness);
+        assert!(harness.state().search_open);
+        assert!(harness
+            .query_by_label("搜索范围：全部任务（不受当前视图和项目筛选影响）")
+            .is_some());
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "搜索任务");
+            input.focus();
+        }
+        harness.run_steps(1);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "搜索任务");
+            input.type_text("消防");
+        }
+        harness.run_steps(4);
+        assert_eq!(harness.state().search_results.len(), 1);
+        assert_eq!(harness.state().search_results[0].id, second.id);
+        assert_eq!(
+            harness.state().search_results[0].client.as_deref(),
+            Some("华东客户")
+        );
+        assert_eq!(
+            harness.state().search_results[0].project_id.as_deref(),
+            Some(project.id.as_str())
+        );
+        assert!(harness
+            .query_by_label("找到 1 个任务 · ↑/↓ 选择 · Enter 打开")
+            .is_some());
+
+        // Ctrl+K 切换关闭后重新打开会清空查询
+        press_ctrl_k(&mut harness);
+        assert!(!harness.state().search_open);
+        press_ctrl_k(&mut harness);
+        assert!(harness.state().search_open);
+        assert!(harness.state().search_query.is_empty());
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "搜索任务");
+            input.focus();
+        }
+        harness.run_steps(1);
+        {
+            let input = harness.get_by_role_and_label(Role::TextInput, "搜索任务");
+            input.type_text("键盘");
+        }
+        harness.run_steps(4);
+        assert_eq!(harness.state().search_results.len(), 2);
+        assert_eq!(harness.state().search_results[0].id, exact.id);
+        assert_eq!(harness.state().search_results[1].id, second.id);
+        assert_eq!(harness.state().search_selected, 0);
+        assert!(harness
+            .query_by_label("找到 2 个任务 · ↑/↓ 选择 · Enter 打开")
+            .is_some());
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(1);
+        assert_eq!(harness.state().search_selected, 1);
+        harness.key_press(egui::Key::ArrowUp);
+        harness.run_steps(1);
+        assert_eq!(harness.state().search_selected, 0);
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(1);
+        assert_eq!(harness.state().search_selected, 1);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        assert!(!harness.state().search_open, "Enter 打开任务后应关闭搜索");
+        assert_eq!(
+            harness.state().detail_id.as_deref(),
+            Some(second.id.as_str()),
+            "Enter 应打开当前选中的第二个结果"
+        );
     }
 
 }

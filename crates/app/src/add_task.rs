@@ -10,14 +10,15 @@ use eframe::egui::{
 use taskmind_core::ai_draft::{
     apply_ai_override, merge_ai_into_form, AiDraftForm, AiEditedFields, AiFormField,
 };
-use taskmind_core::constants::MAX_SCREENSHOTS_PER_TASK;
+use taskmind_core::ai_service;
+use taskmind_core::constants::{MAX_SCREENSHOTS_PER_TASK, PROJECT_COLORS};
 use taskmind_core::core::Core;
 use taskmind_core::date::{
     get_today_string, is_valid_date_string, is_valid_time_string, now_local,
 };
 use taskmind_core::models::{
-    AiExtractionResult, AiTaskExtraction, CreateTaskInput, Project, RepeatRule, ScreenshotInput,
-    SuggestProjectInput,
+    AiErrorCode, AiExtractionError, AiExtractionResult, AiTaskExtraction, CreateTaskInput, Project,
+    RepeatRule, ScreenshotInput, SuggestProjectInput,
 };
 
 use crate::theme;
@@ -53,6 +54,160 @@ pub struct DraftForm {
     due_time: String,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct InlineProjectState {
+    pub open: bool,
+    pub name: String,
+    pub color: String,
+    pub error: String,
+}
+
+impl Default for InlineProjectState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            name: String::new(),
+            color: PROJECT_COLORS[0].to_string(),
+            error: String::new(),
+        }
+    }
+}
+
+impl InlineProjectState {
+    pub(crate) fn start(&mut self) {
+        self.open = true;
+        self.name.clear();
+        self.color = PROJECT_COLORS[0].to_string();
+        self.error.clear();
+    }
+
+    pub(crate) fn set_error(&mut self, message: String) {
+        self.error = message;
+    }
+
+    pub(crate) fn created(&mut self) {
+        self.open = false;
+        self.name.clear();
+        self.error.clear();
+    }
+}
+
+pub(crate) enum InlineProjectAction {
+    None,
+    Create { name: String, color: String },
+}
+
+fn project_color(hex: &str) -> Color32 {
+    let value = hex.trim().trim_start_matches('#');
+    if value.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&value[0..2], 16),
+            u8::from_str_radix(&value[2..4], 16),
+            u8::from_str_radix(&value[4..6], 16),
+        ) {
+            return Color32::from_rgb(r, g, b);
+        }
+    }
+    theme::primary()
+}
+
+pub(crate) fn draw_inline_project_form(
+    ui: &mut Ui,
+    prefix: &str,
+    state: &mut InlineProjectState,
+) -> InlineProjectAction {
+    let mut action = InlineProjectAction::None;
+    Frame::new()
+        .fill(theme::surface_soft())
+        .stroke(Stroke::new(1.0, theme::border()))
+        .corner_radius(12.0)
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let name_label = crate::ui_kit::field_label(ui, "新建项目");
+            ui.add_space(4.0);
+            crate::ui_kit::text_input(
+                ui,
+                Id::unique(format!("{prefix}_new_project_name")),
+                &mut state.name,
+                "项目名称",
+                f32::INFINITY,
+            )
+            .labelled_by(name_label.id);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for color in PROJECT_COLORS {
+                    let color32 = project_color(color);
+                    let selected = state.color.eq_ignore_ascii_case(color);
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                    let painter = ui.painter();
+                    if response.hovered() || selected {
+                        painter.circle_filled(rect.center(), 11.5, theme::surface());
+                    }
+                    painter.circle_filled(rect.center(), 7.5, color32);
+                    if selected {
+                        painter.circle_stroke(rect.center(), 10.0, Stroke::new(1.6, color32));
+                    }
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::accesskit::Role::Button,
+                            true,
+                            selected,
+                            color,
+                        )
+                    });
+                    let response = response.accessible_name(color.to_string());
+                    if response.clicked() {
+                        state.color = color.to_string();
+                    }
+                }
+            });
+            if !state.error.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(&state.error)
+                        .size(12.0)
+                        .color(theme::danger()),
+                );
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let enabled = !state.name.trim().is_empty();
+                if crate::ui_kit::button_enabled(
+                    ui,
+                    "创建",
+                    None,
+                    crate::ui_kit::ButtonVariant::Primary,
+                    crate::ui_kit::ButtonSize::Xs,
+                    enabled,
+                )
+                .clicked()
+                {
+                    action = InlineProjectAction::Create {
+                        name: state.name.trim().to_string(),
+                        color: state.color.clone(),
+                    };
+                }
+                if crate::ui_kit::button(
+                    ui,
+                    "取消",
+                    None,
+                    crate::ui_kit::ButtonVariant::Ghost,
+                    crate::ui_kit::ButtonSize::Xs,
+                )
+                .clicked()
+                {
+                    state.open = false;
+                    state.name.clear();
+                    state.error.clear();
+                }
+            });
+        });
+    action
+}
+
 struct FormFields<'a> {
     title: &'a mut String,
     content: &'a mut String,
@@ -68,6 +223,7 @@ pub enum AddDialogAction {
     Cancel,
     PickFiles,
     Submit,
+    CreateProject { name: String, color: String },
 }
 
 pub struct AddDialog {
@@ -87,6 +243,7 @@ pub struct AddDialog {
     skipped_fields: Vec<AiFormField>,
     ai_state: AiState,
     ai_error: String,
+    ai_diagnostic: Option<String>,
     has_api_key: bool,
     generation: u64,
     debounce_until: Option<Instant>,
@@ -96,6 +253,7 @@ pub struct AddDialog {
     project_touched: bool,
     project_suggestion: Option<String>,
     suggest_deadline: Option<Instant>,
+    inline_project: InlineProjectState,
 }
 
 impl AddDialog {
@@ -118,6 +276,7 @@ impl AddDialog {
             skipped_fields: Vec::new(),
             ai_state: AiState::Idle,
             ai_error: String::new(),
+            ai_diagnostic: None,
             has_api_key,
             generation: 0,
             debounce_until: None,
@@ -127,7 +286,20 @@ impl AddDialog {
             project_touched,
             project_suggestion: None,
             suggest_deadline: None,
+            inline_project: InlineProjectState::default(),
         }
+    }
+
+    pub fn on_project_created(&mut self, project_id: String) {
+        self.project_id = Some(project_id);
+        self.project_touched = true;
+        self.project_suggestion = None;
+        self.suggest_deadline = None;
+        self.inline_project.created();
+    }
+
+    pub fn set_project_error(&mut self, message: String) {
+        self.inline_project.set_error(message);
     }
 
     pub fn push_images(&mut self, ctx: &Context, data_dir: &Path, images: Vec<PendingImage>) {
@@ -168,6 +340,7 @@ impl AddDialog {
         self.pending_ai = None;
         self.skipped_fields.clear();
         self.ai_error.clear();
+        self.ai_diagnostic = None;
         if self.images.is_empty() {
             self.drafts.clear();
             self.ai_state = AiState::Idle;
@@ -202,11 +375,12 @@ impl AddDialog {
         self.debounce_until = None;
         self.ai_state = AiState::Loading;
         self.ai_error.clear();
+        self.ai_diagnostic = None;
         self.pending_ai = None;
         self.skipped_fields.clear();
     }
 
-    fn poll_ai(&mut self, ctx: &Context) {
+    fn poll_ai(&mut self, ctx: &Context, data_dir: &Path) {
         let Some(rx) = self.ai_rx.as_ref() else {
             return;
         };
@@ -221,13 +395,18 @@ impl AddDialog {
                 if job.generation != self.generation {
                     return;
                 }
-                self.apply_ai_result(job.result);
+                self.apply_ai_result(job.result, data_dir);
             }
             Some(Err(())) => {
                 self.ai_rx = None;
                 if self.ai_state == AiState::Loading {
+                    let error = AiExtractionError {
+                        code: AiErrorCode::Unknown,
+                        message: "AI 识别线程已中断，请重试或手动填写".to_string(),
+                    };
                     self.ai_state = AiState::Error;
-                    self.ai_error = "AI 识别线程已中断，请重试或手动填写".to_string();
+                    self.ai_error = error.message.clone();
+                    self.record_ai_failure(data_dir, &error);
                 }
             }
             None => {
@@ -236,7 +415,24 @@ impl AddDialog {
         }
     }
 
-    fn apply_ai_result(&mut self, result: AiExtractionResult) {
+    fn record_ai_failure(&mut self, data_dir: &Path, error: &AiExtractionError) {
+        let urls: Vec<String> = self
+            .images
+            .iter()
+            .map(|image| image.data_url.clone())
+            .collect();
+        let names: Vec<Option<String>> = self
+            .images
+            .iter()
+            .map(|image| image.file_name.clone())
+            .collect();
+        self.ai_diagnostic = ai_service::write_ai_failure_diagnostic(
+            data_dir, error, &urls, &names,
+        )
+        .map(|path| path.to_string_lossy().to_string());
+    }
+
+    fn apply_ai_result(&mut self, result: AiExtractionResult, data_dir: &Path) {
         match result {
             AiExtractionResult::Ok { tasks } => {
                 if tasks.len() > 1 {
@@ -249,6 +445,7 @@ impl AddDialog {
                     self.skipped_fields.clear();
                     self.ai_state = AiState::Done;
                     self.ai_error.clear();
+                    self.ai_diagnostic = None;
                 } else if let Some(data) = tasks.into_iter().next() {
                     self.drafts.clear();
                     let current = self.to_ai_form();
@@ -259,18 +456,25 @@ impl AddDialog {
                     self.skipped_fields = skipped;
                     self.ai_state = AiState::Done;
                     self.ai_error.clear();
+                    self.ai_diagnostic = None;
                     if !self.project_touched {
                         self.suggest_deadline =
                             Some(Instant::now() + Duration::from_millis(350));
                     }
                 } else {
+                    let error = AiExtractionError {
+                        code: AiErrorCode::NoTask,
+                        message: "没有识别到明确的任务，请手动填写或换一张截图".to_string(),
+                    };
                     self.ai_state = AiState::Error;
-                    self.ai_error = "没有识别到明确的任务，请手动填写或换一张截图".to_string();
+                    self.ai_error = error.message.clone();
+                    self.record_ai_failure(data_dir, &error);
                 }
             }
             AiExtractionResult::Err { error } => {
                 self.ai_state = AiState::Error;
-                self.ai_error = error.message;
+                self.ai_error = error.message.clone();
+                self.record_ai_failure(data_dir, &error);
             }
         }
     }
@@ -369,7 +573,7 @@ impl AddDialog {
                 self.schedule_ai_now(ctx, data_dir);
             }
         }
-        self.poll_ai(ctx);
+        self.poll_ai(ctx, data_dir);
 
         let today_now = now_local();
         let today = get_today_string(today_now);
@@ -393,6 +597,7 @@ impl AddDialog {
         let mut apply_override_flag = false;
         let mut remove_image: Option<usize> = None;
         let mut remove_draft: Option<usize> = None;
+        let mut project_create: Option<(String, String)> = None;
 
         egui::Modal::new(Id::unique("tm_add_dialog"))
             .frame(
@@ -430,7 +635,7 @@ impl AddDialog {
                     ui.columns(2, |columns| {
                         let left = &mut columns[0];
                         if self.drafts.is_empty() {
-                            draw_fields(
+                            if let InlineProjectAction::Create { name, color } = draw_fields(
                                 left,
                                 "tm_add_single",
                                 FormFields {
@@ -448,7 +653,10 @@ impl AddDialog {
                                 false,
                                 &today,
                                 &tomorrow,
-                            );
+                                Some(&mut self.inline_project),
+                            ) {
+                                project_create = Some((name, color));
+                            }
                         } else {
                             left.label(
                                 RichText::new(format!(
@@ -510,6 +718,7 @@ impl AddDialog {
                                             true,
                                             &today,
                                             &tomorrow,
+                                            None,
                                         );
                                     });
                                 left.add_space(6.0);
@@ -628,6 +837,9 @@ impl AddDialog {
         }
         if apply_override_flag {
             self.apply_override();
+        }
+        if let Some((name, color)) = project_create {
+            return AddDialogAction::CreateProject { name, color };
         }
         if cancel {
             return AddDialogAction::Cancel;
@@ -979,6 +1191,13 @@ impl AddDialog {
                     .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                         ui.label(RichText::new(&self.ai_error).size(12.0).color(theme::danger()));
+                        if let Some(path) = &self.ai_diagnostic {
+                            ui.label(
+                                RichText::new(format!("诊断信息已保存：{path}"))
+                                    .size(11.0)
+                                    .color(theme::muted()),
+                            );
+                        }
                         ui.horizontal(|ui| {
                             if ui.small_button("重试识别全部").clicked() {
                                 *retry_ai = true;
@@ -1059,7 +1278,9 @@ fn draw_fields(
     compact: bool,
     today: &str,
     tomorrow: &str,
-) {
+    new_project: Option<&mut InlineProjectState>,
+) -> InlineProjectAction {
+    let mut project_action = InlineProjectAction::None;
     let gap = if compact { 8.0 } else { 12.0 };
     let label_gap = if compact { 3.0 } else { 5.0 };
     let title_label = crate::ui_kit::field_label(ui, "任务名称");
@@ -1126,6 +1347,25 @@ fn draw_fields(
                 } else {
                     Some(projects[index - 1].id.clone())
                 };
+            }
+            if let Some(state) = new_project {
+                if !state.open {
+                    ui.add_space(4.0);
+                    if crate::ui_kit::button(
+                        ui,
+                        "新建项目",
+                        Some(Icon::Plus),
+                        crate::ui_kit::ButtonVariant::Ghost,
+                        crate::ui_kit::ButtonSize::Xs,
+                    )
+                    .clicked()
+                    {
+                        state.start();
+                    }
+                } else {
+                    ui.add_space(6.0);
+                    project_action = draw_inline_project_form(ui, prefix, state);
+                }
             }
         });
     });
@@ -1215,6 +1455,7 @@ fn draw_fields(
         2,
     );
     ui.add_space(gap);
+    project_action
 }
 
 fn build_create_input(
@@ -1310,9 +1551,12 @@ mod tests {
         dialog.edited.mark(AiFormField::Client);
         dialog.images.push(image_item(1));
 
-        dialog.apply_ai_result(AiExtractionResult::Ok {
-            tasks: vec![extraction("AI 标题", Some("AI 客户"), Some("2026-12-20"))],
-        });
+        dialog.apply_ai_result(
+            AiExtractionResult::Ok {
+                tasks: vec![extraction("AI 标题", Some("AI 客户"), Some("2026-12-20"))],
+            },
+            Path::new("."),
+        );
 
         assert_eq!(dialog.title, "我手改的标题");
         assert_eq!(dialog.client, "我手改的客户");
@@ -1338,12 +1582,15 @@ mod tests {
         dialog.images.push(image_item(1));
         dialog.images.push(image_item(2));
 
-        dialog.apply_ai_result(AiExtractionResult::Ok {
-            tasks: vec![
-                extraction("报价单发送", Some("华东客户"), Some("2026-12-19")),
-                extraction("提交消防说明", Some("南方物流"), Some("2026-12-23")),
-            ],
-        });
+        dialog.apply_ai_result(
+            AiExtractionResult::Ok {
+                tasks: vec![
+                    extraction("报价单发送", Some("华东客户"), Some("2026-12-19")),
+                    extraction("提交消防说明", Some("南方物流"), Some("2026-12-23")),
+                ],
+            },
+            Path::new("."),
+        );
 
         assert_eq!(dialog.drafts.len(), 2);
         assert_eq!(dialog.drafts[0].project_id.as_deref(), Some("project-1"));
@@ -1366,18 +1613,31 @@ mod tests {
     }
 
     #[test]
-    fn ai_error_sets_error_state() {
+    fn ai_error_sets_error_state_and_writes_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
         let mut dialog = AddDialog::new(None, true);
         dialog.images.push(image_item(1));
-        dialog.apply_ai_result(AiExtractionResult::Err {
-            error: AiExtractionError {
-                code: AiErrorCode::Network,
-                message: "网络失败".to_string(),
+        dialog.apply_ai_result(
+            AiExtractionResult::Err {
+                error: AiExtractionError {
+                    code: AiErrorCode::Network,
+                    message: "网络失败".to_string(),
+                },
             },
-        });
+            dir.path(),
+        );
         assert_eq!(dialog.ai_state, AiState::Error);
         assert_eq!(dialog.ai_error, "网络失败");
         assert!(dialog.drafts.is_empty());
+        let diagnostic_path = dialog.ai_diagnostic.clone().expect("diagnostic path");
+        let path = Path::new(&diagnostic_path);
+        assert!(path.is_file());
+        let content = std::fs::read_to_string(path).unwrap();
+        assert!(content.contains("网络失败"));
+        assert!(content.contains("imageCount"));
+        assert!(!content.contains("sk-"));
+        let folder = path.parent().unwrap();
+        assert!(std::fs::read_dir(folder).unwrap().count() >= 2);
     }
 
     #[test]

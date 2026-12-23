@@ -6,9 +6,12 @@ use crate::models::{
     AiConnectionResult, AiErrorCode, AiExtractionError, AiExtractionResult,
 };
 use crate::settings::{AiProvider, Settings};
+use base64::Engine as _;
 use reqwest::blocking::Client;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -273,6 +276,68 @@ pub fn extract_tasks(
     }
 
     AiExtractionResult::Err { error: last_error }
+}
+
+/// 保存 AI 识别失败的本地诊断包（不含 API Key）：
+/// diagnostic.json（错误/模型/配置摘要）+ 当时提交的截图副本。
+pub fn write_ai_failure_diagnostic(
+    data_dir: &Path,
+    error: &AiExtractionError,
+    image_urls: &[String],
+    image_names: &[Option<String>],
+) -> Option<PathBuf> {
+    let settings = Settings::load(data_dir).ok();
+    let public = settings.as_ref().map(|settings| settings.public());
+    let folder = data_dir
+        .join("diagnostics")
+        .join(format!(
+            "ai-error-{}-{}",
+            now_local().format("%Y%m%d-%H%M%S"),
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+    fs::create_dir_all(&folder).ok()?;
+    let mut saved_images = Vec::new();
+    for (index, (url, name)) in image_urls.iter().zip(image_names.iter()).enumerate() {
+        let Some((header, payload)) = url.split_once(',') else {
+            continue;
+        };
+        let ext = if header.contains("image/jpeg") {
+            "jpg"
+        } else if header.contains("image/webp") {
+            "webp"
+        } else {
+            "png"
+        };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload) else {
+            continue;
+        };
+        let file_name = format!("screenshot-{}.{}", index + 1, ext);
+        if fs::write(folder.join(&file_name), bytes).is_ok() {
+            saved_images.push(json!({
+                "file": file_name,
+                "originalName": name,
+            }));
+        }
+    }
+    let ai = public.as_ref().map(|public| &public.ai);
+    let diagnostic = json!({
+        "timestamp": now_local().to_rfc3339(),
+        "appVersion": APP_VERSION,
+        "errorCode": error.code,
+        "errorMessage": error.message,
+        "hasApiKey": settings
+            .as_ref()
+            .map(|settings| settings.has_api_key())
+            .unwrap_or(false),
+        "provider": ai.map(|ai| format!("{:?}", ai.provider)),
+        "baseUrl": ai.map(|ai| ai.base_url.clone()),
+        "model": ai.map(|ai| ai.model.clone()),
+        "imageCount": image_urls.len(),
+        "images": saved_images,
+    });
+    let path = folder.join("diagnostic.json");
+    fs::write(&path, serde_json::to_string_pretty(&diagnostic).ok()?).ok()?;
+    Some(path)
 }
 
 pub fn test_connection(settings: &Settings) -> AiConnectionResult {
