@@ -1020,12 +1020,27 @@ impl Db {
 
     fn row_to_activity(row: &Row<'_>) -> rusqlite::Result<TaskActivity> {
         let kind_str: String = row.get("type")?;
+        let from_value: Option<String> = row.get("from_value")?;
+        let to_value: Option<String> = row.get("to_value")?;
+        let kind = if kind_str == "status" {
+            // 旧版/兼容数据里可能存在 type=status 的活动，按目标状态还原语义，
+            // 未知状态映射为 Unknown（展示为“更新了任务”），避免误当成创建任务。
+            match to_value.as_deref() {
+                Some("in_progress") => TaskActivityType::Started,
+                Some("suspended") => TaskActivityType::Suspended,
+                Some("done") => TaskActivityType::Completed,
+                Some("todo") => TaskActivityType::Restored,
+                _ => TaskActivityType::Unknown,
+            }
+        } else {
+            TaskActivityType::from_str(&kind_str).unwrap_or(TaskActivityType::Unknown)
+        };
         Ok(TaskActivity {
             id: row.get("id")?,
             task_id: row.get("task_id")?,
-            kind: TaskActivityType::from_str(&kind_str).unwrap_or(TaskActivityType::Created),
-            from_value: row.get("from_value")?,
-            to_value: row.get("to_value")?,
+            kind,
+            from_value,
+            to_value,
             created_at: row.get("created_at")?,
         })
     }

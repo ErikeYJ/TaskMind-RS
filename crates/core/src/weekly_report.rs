@@ -144,6 +144,7 @@ fn build_groups(
     projects: &[Project],
     kind: WeeklyReportSectionKind,
     week_word: &str,
+    override_scope: &str,
     overrides: &HashMap<String, String>,
 ) -> Vec<WeeklyReportGroup> {
     let project_by_id: HashMap<&str, &Project> =
@@ -165,7 +166,12 @@ fn build_groups(
             .entry(project.id.clone())
             .or_insert_with(|| WeeklyReportGroup {
                 key: project.id.clone(),
-                override_key: format!("{}:{}", kind.as_str(), project.id),
+                override_key: format!(
+                    "{}:{}:{}",
+                    kind.as_str(),
+                    override_scope,
+                    project.id
+                ),
                 kind,
                 project_id: Some(project.id.clone()),
                 name: project.name.clone(),
@@ -190,7 +196,11 @@ fn build_groups(
         groups.push(group);
     }
     if !unassigned_tasks.is_empty() {
-        let override_key = format!("{}:__unassigned__", kind.as_str());
+        let override_key = format!(
+            "{}:{}:__unassigned__",
+            kind.as_str(),
+            override_scope
+        );
         let built = build_summary(week_word, "未关联项目", true, &unassigned_tasks, kind);
         groups.push(WeeklyReportGroup {
             key: "__unassigned__".into(),
@@ -250,6 +260,11 @@ pub fn build_weekly_report(
     let start_dt = parse_bound(options.week_start);
     let end_dt = parse_bound(options.week_end);
     let overrides = options.summary_overrides;
+    let override_scope = format!(
+        "{}_{}",
+        options.week_start.format("%Y-%m-%d"),
+        options.week_end.format("%Y-%m-%d")
+    );
 
     let in_range = |iso: &str| -> bool {
         let Some(dt) = parse_iso_to_local(Some(iso)) else {
@@ -342,6 +357,7 @@ pub fn build_weekly_report(
         projects,
         WeeklyReportSectionKind::Completed,
         week_word,
+        &override_scope,
         overrides,
     );
     let advanced_groups = build_groups(
@@ -349,6 +365,7 @@ pub fn build_weekly_report(
         projects,
         WeeklyReportSectionKind::Advanced,
         week_word,
+        &override_scope,
         overrides,
     );
 

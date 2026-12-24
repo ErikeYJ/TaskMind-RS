@@ -169,6 +169,7 @@ pub enum TaskActivityType {
     ProjectChanged,
     DueChanged,
     Snoozed,
+    Unknown,
 }
 
 impl TaskActivityType {
@@ -183,6 +184,7 @@ impl TaskActivityType {
             Self::ProjectChanged => "project_changed",
             Self::DueChanged => "due_changed",
             Self::Snoozed => "snoozed",
+            Self::Unknown => "unknown",
         }
     }
 

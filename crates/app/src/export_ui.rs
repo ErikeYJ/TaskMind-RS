@@ -51,6 +51,16 @@ impl ExportUi {
         self.error.clear();
     }
 
+    #[cfg(test)]
+    pub(crate) fn current_scope(&self) -> TaskExportScope {
+        self.scope
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_scope_for_test(&mut self, scope: TaskExportScope) {
+        self.scope = scope;
+    }
+
     fn build_tasks_csv(
         &self,
         core: &Core,
@@ -91,6 +101,10 @@ impl ExportUi {
         if !self.open {
             return ExportAction::None;
         }
+        if self.scope == TaskExportScope::CurrentProject && project_filter.is_none() {
+            // 项目筛选已被清除时，不再保留“当前项目”作用域，避免静默导出全部任务。
+            self.scope = TaskExportScope::All;
+        }
         let mut close = false;
         let mut save = false;
         let mut action = ExportAction::None;
@@ -105,7 +119,7 @@ impl ExportUi {
         let project_count = core.list_projects(true).map(|p| p.len()).unwrap_or(0);
         let export_list_h = (ctx.content_rect().height() * 0.38).clamp(160.0, 280.0);
 
-        egui::Modal::new(Id::unique("tm_export_dialog"))
+        let modal = egui::Modal::new(Id::unique("tm_export_dialog"))
             .frame(
                 Frame::new()
                     .fill(theme::surface())
@@ -235,6 +249,12 @@ impl ExportUi {
                                                         if !self.task_fields.contains(field) {
                                                             self.task_fields.push(*field);
                                                         }
+                                                        self.task_fields.sort_by_key(|item| {
+                                                            TaskCsvField::DISPLAY_ORDER
+                                                                .iter()
+                                                                .position(|f| f == item)
+                                                                .unwrap_or(usize::MAX)
+                                                        });
                                                     } else {
                                                         self.task_fields.retain(|f| f != field);
                                                     }
@@ -269,6 +289,12 @@ impl ExportUi {
                                                         if !self.project_fields.contains(field) {
                                                             self.project_fields.push(*field);
                                                         }
+                                                        self.project_fields.sort_by_key(|item| {
+                                                            ProjectCsvField::ALL
+                                                                .iter()
+                                                                .position(|f| f == item)
+                                                                .unwrap_or(usize::MAX)
+                                                        });
                                                     } else {
                                                         self.project_fields.retain(|f| f != field);
                                                     }
@@ -313,6 +339,9 @@ impl ExportUi {
                     });
                 });
             });
+        if modal.backdrop_response.clicked() {
+            close = true;
+        }
 
         if save {
             let stem = format!(

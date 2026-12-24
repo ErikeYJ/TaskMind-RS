@@ -423,7 +423,13 @@ pub(crate) fn expanded_bounds(
 }
 
 pub(crate) fn panel_height_formula(task_count: usize) -> f32 {
-    (64 + task_count.max(1) * 70).min(286) as f32
+    // 与 PanelLayout::from_parts 的实际高度保持一致，避免空态/单项面板贴底时被窗口裁切。
+    let body_h = if task_count == 0 {
+        panel_empty_body_height()
+    } else {
+        PANEL_BODY_PAD * 2.0 + task_count.min(3) as f32 * PANEL_ROW_H
+    };
+    PANEL_HEADER_H + PANEL_SEPARATOR_H + body_h + PANEL_SEPARATOR_H + PANEL_FOOTER_H
 }
 
 pub(crate) fn panel_top(
@@ -2134,14 +2140,19 @@ mod tests {
 
     #[test]
     fn panel_layout_matches_original_positioning_formulas() {
-        assert_eq!(panel_height_formula(0), 134.0);
-        assert_eq!(panel_height_formula(1), 134.0);
+        assert_eq!(panel_height_formula(0), 220.0);
+        assert_eq!(panel_height_formula(1), 149.0);
         assert_eq!(panel_height_formula(2), 204.0);
-        assert_eq!(panel_height_formula(3), 274.0);
-        assert_eq!(panel_height_formula(4), 286.0);
+        assert_eq!(panel_height_formula(3), 259.0);
+        assert_eq!(panel_height_formula(4), 259.0);
         assert_eq!(panel_top(320.0, 0.0, 3), 8.0);
         assert_eq!(panel_top(320.0, 100.0, 1), 100.0 - 24.0);
-        assert_eq!(panel_top(320.0, 300.0, 3), 320.0 - 274.0 - 8.0);
+        assert_eq!(panel_top(320.0, 300.0, 3), 320.0 - 259.0 - 8.0);
+        // 空态/单项贴底时面板底部不应超出窗口
+        for count in [0usize, 1, 2, 3] {
+            let top = panel_top(320.0, 320.0 - 55.0, count);
+            assert!(top + panel_height_formula(count) <= 320.0);
+        }
 
         // 展开后：窗口 392 宽，球在 x=304，右侧空间 0，左侧 304 -> 面板在球左边
         assert_eq!(panel_left(392.0, 304.0, 88.0), 16.0);

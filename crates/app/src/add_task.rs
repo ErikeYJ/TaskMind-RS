@@ -11,7 +11,10 @@ use taskmind_core::ai_draft::{
     apply_ai_override, merge_ai_into_form, AiDraftForm, AiEditedFields, AiFormField,
 };
 use taskmind_core::ai_service;
-use taskmind_core::constants::{MAX_SCREENSHOTS_PER_TASK, PROJECT_COLORS};
+use taskmind_core::constants::{
+    MAX_SCREENSHOTS_PER_TASK, MAX_TASK_CLIENT_CHARS, MAX_TASK_CONTENT_CHARS,
+    MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, PROJECT_COLORS,
+};
 use taskmind_core::core::Core;
 use taskmind_core::date::{
     get_today_string, is_valid_date_string, is_valid_time_string, now_local,
@@ -52,6 +55,7 @@ pub struct DraftForm {
     project_id: Option<String>,
     due_date: String,
     due_time: String,
+    repeat: Option<RepeatRule>,
 }
 
 #[derive(Clone, Debug)]
@@ -550,7 +554,7 @@ impl AddDialog {
                     &draft.project_id,
                     &draft.due_date,
                     &draft.due_time,
-                    None,
+                    draft.repeat,
                     &screenshots,
                 )
                 .map_err(|message| {
@@ -617,7 +621,7 @@ impl AddDialog {
         let mut remove_draft: Option<usize> = None;
         let mut project_create: Option<(String, String)> = None;
 
-        egui::Modal::new(Id::unique("tm_add_dialog"))
+        let modal = egui::Modal::new(Id::unique("tm_add_dialog"))
             .frame(
                 Frame::new()
                     .fill(theme::surface())
@@ -650,7 +654,7 @@ impl AddDialog {
                     .max_height(panel_h)
                     .min_scrolled_height(panel_h)
                     .show(ui, |ui| {
-                    ui.columns(2, |columns| {
+                    crate::ui_kit::left_columns(ui, 2, |columns| {
                         let left = &mut columns[0];
                         if self.drafts.is_empty() {
                             if let InlineProjectAction::Create { name, color } = draw_fields(
@@ -731,7 +735,7 @@ impl AddDialog {
                                                 due_time: &mut draft.due_time,
                                             },
                                             projects,
-                                            None,
+                                            Some(&mut draft.repeat),
                                             false,
                                             true,
                                             &today,
@@ -807,6 +811,9 @@ impl AddDialog {
                     });
                 });
             });
+        if modal.backdrop_response.clicked() {
+            cancel = true;
+        }
 
         if self.title != before.0 {
             self.edited.mark(AiFormField::Title);
@@ -842,6 +849,13 @@ impl AddDialog {
         if let Some(index) = remove_draft {
             if index < self.drafts.len() {
                 self.drafts.remove(index);
+                if self.drafts.is_empty() && self.ai_state == AiState::Done {
+                    self.ai_state = AiState::Idle;
+                    self.pending_ai = None;
+                    self.skipped_fields.clear();
+                    self.ai_error.clear();
+                    self.ai_diagnostic = None;
+                }
             }
         }
         if let Some(index) = remove_image {
@@ -1128,11 +1142,12 @@ impl AddDialog {
         }
         match self.ai_state {
             AiState::Idle => {
-                ui.label(
-                    RichText::new(format!("已附加 {n} 张截图，正在准备自动识别…"))
-                        .size(12.0)
-                        .color(theme::muted()),
-                );
+                let text = if self.debounce_until.is_some() {
+                    format!("已附加 {n} 张截图，正在准备自动识别…")
+                } else {
+                    format!("已附加 {n} 张截图，点击下方「重新识别全部」开始识别。")
+                };
+                ui.label(RichText::new(text).size(12.0).color(theme::muted()));
             }
             AiState::Loading => {
                 Frame::new()
@@ -1216,11 +1231,6 @@ impl AddDialog {
                                     .color(theme::muted()),
                             );
                         }
-                        ui.horizontal(|ui| {
-                            if ui.small_button("重试识别全部").clicked() {
-                                *retry_ai = true;
-                            }
-                        });
                     });
             }
         }
@@ -1245,6 +1255,7 @@ impl DraftForm {
             project_id,
             due_date: task.due_date.clone().unwrap_or_default(),
             due_time: task.due_time.clone().unwrap_or_default(),
+            repeat: None,
         }
     }
 }
@@ -1303,12 +1314,13 @@ fn draw_fields(
     let label_gap = if compact { 3.0 } else { 5.0 };
     let title_label = crate::ui_kit::field_label(ui, "任务名称");
     ui.add_space(label_gap);
-    let title_resp = crate::ui_kit::text_input(
+    let title_resp = crate::ui_kit::text_input_limited(
         ui,
         Id::unique(format!("{prefix}_title")),
         fields.title,
         "例如：去金色家园 3 栋 502 安装窗帘",
         f32::INFINITY,
+        MAX_TASK_TITLE_CHARS,
     )
     .labelled_by(title_label.id);
     if focus_title {
@@ -1317,13 +1329,14 @@ fn draw_fields(
     ui.add_space(gap);
     let content_label = crate::ui_kit::field_label(ui, "内容");
     ui.add_space(label_gap);
-    crate::ui_kit::text_area(
+    crate::ui_kit::text_area_limited(
         ui,
         Id::unique(format!("{prefix}_content")),
         fields.content,
         "任务说明（可选）",
         f32::INFINITY,
         if compact { 2 } else { 3 },
+        MAX_TASK_CONTENT_CHARS,
     )
     .labelled_by(content_label.id);
     ui.add_space(gap);
@@ -1332,12 +1345,13 @@ fn draw_fields(
         ui.vertical(|ui| {
             let client_label = crate::ui_kit::field_label(ui, "客户 / 来源");
             ui.add_space(label_gap);
-            crate::ui_kit::text_input(
+            crate::ui_kit::text_input_limited(
                 ui,
                 Id::unique(format!("{prefix}_client")),
                 fields.client,
                 "客户名称（可选）",
                 if compact { 148.0 } else { 200.0 },
+                MAX_TASK_CLIENT_CHARS,
             )
             .labelled_by(client_label.id);
         });
@@ -1345,7 +1359,11 @@ fn draw_fields(
             crate::ui_kit::field_label(ui, "项目");
             ui.add_space(label_gap);
             let mut options = vec!["未关联项目".to_string()];
-            options.extend(projects.iter().map(|project| project.name.clone()));
+            options.extend(
+                projects
+                    .iter()
+                    .map(crate::ui::project_dropdown_label),
+            );
             let selected_idx = fields.project_id.as_ref().and_then(|id| {
                 projects
                     .iter()
@@ -1390,25 +1408,27 @@ fn draw_fields(
     ui.add_space(gap);
     let due_label = crate::ui_kit::field_label(ui, "截止时间");
     ui.add_space(label_gap);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let date_w = if compact { 108.0 } else { 126.0 };
-        crate::ui_kit::text_input(
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
+        let date_w = if compact { 134.0 } else { 142.0 };
+        let time_w = if compact { 92.0 } else { 100.0 };
+        let date_resp = crate::date_picker::date_input(
             ui,
-            Id::unique(format!("{prefix}_date")),
+            format!("{prefix}_date"),
             fields.due_date,
-            "YYYY-MM-DD",
             date_w,
-        )
-        .labelled_by(due_label.id);
-        crate::ui_kit::text_input(
+            today,
+        );
+        date_resp.labelled_by(due_label.id);
+        let time_resp = crate::date_picker::time_input(
             ui,
-            Id::unique(format!("{prefix}_time")),
+            format!("{prefix}_time"),
+            fields.due_date,
             fields.due_time,
-            "HH:MM",
-            if compact { 62.0 } else { 72.0 },
-        )
-        .labelled_by(due_label.id);
+            time_w,
+            today,
+        );
+        time_resp.labelled_by(due_label.id);
         for (label, action) in [("今天", 0u8), ("明天", 1u8), ("清除", 2u8)] {
             if crate::ui_kit::pill_button(
                 ui,
@@ -1464,13 +1484,14 @@ fn draw_fields(
     ui.add_space(gap);
     crate::ui_kit::field_label(ui, "备注");
     ui.add_space(label_gap);
-    crate::ui_kit::text_area(
+    crate::ui_kit::text_area_limited(
         ui,
         Id::unique(format!("{prefix}_notes")),
         fields.notes,
         "备注（可选）",
         f32::INFINITY,
         2,
+        MAX_TASK_NOTES_CHARS,
     );
     ui.add_space(gap);
     project_action

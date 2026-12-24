@@ -341,7 +341,7 @@ impl SettingsUi {
         let mut install_update = false;
         let mut open_release = false;
 
-        egui::Modal::new(Id::unique("tm_settings_dialog"))
+        let settings_modal = egui::Modal::new(Id::unique("tm_settings_dialog"))
             .frame(
                 Frame::new()
                     .fill(theme::surface())
@@ -1099,15 +1099,14 @@ impl SettingsUi {
                     });
                 ui.add_space(8.0);
                 ui_kit::hairline(ui, theme::border());
-                if !self.error.is_empty() {
-                    ui.add_space(4.0);
-                    ui.colored_label(theme::danger(), &self.error);
-                }
             });
+        if settings_modal.backdrop_response.clicked() {
+            close = true;
+        }
 
         let mut import_decision: Option<bool> = None;
         if self.import_confirm.is_some() {
-            egui::Modal::new(Id::unique("tm_import_confirm"))
+            let import_modal = egui::Modal::new(Id::unique("tm_import_confirm"))
                 .frame(
                     Frame::new()
                         .fill(theme::surface())
@@ -1175,6 +1174,9 @@ impl SettingsUi {
                         });
                     });
                 });
+            if import_modal.backdrop_response.clicked() {
+                import_decision = Some(false);
+            }
         }
         if let Some(confirm) = import_decision {
             if confirm {
@@ -1281,12 +1283,10 @@ impl SettingsUi {
             }
         }
         if save_appearance {
-            let autostart_changed = self.autostart != self.autostart_initial;
+            // 每次保存都同步一次注册表，修复从旧版迁移/更新路径后 Run 项缺失或指向旧 exe 的情况。
             let mut registry_error = None;
-            if autostart_changed {
-                if let Err(error) = crate::autostart::set_enabled(self.autostart) {
-                    registry_error = Some(error);
-                }
+            if let Err(error) = crate::autostart::set_enabled(self.autostart) {
+                registry_error = Some(error);
             }
             if let Some(error) = registry_error {
                 self.error = error;

@@ -266,9 +266,16 @@ pub fn filter_tasks_for_export(
         }
     };
     if scope == TaskExportScope::CurrentProject {
+        // 没有项目筛选时，“当前项目”没有可导出的范围，不能静默回退成全部任务。
+        let Some(filter) = project_filter_id else {
+            return Vec::new();
+        };
         return tasks
             .iter()
-            .filter(|task| matches_project(task))
+            .filter(|task| match filter {
+                UNASSIGNED_PROJECT_FILTER => task.project_id.is_none(),
+                id => task.project_id.as_deref() == Some(id),
+            })
             .cloned()
             .collect();
     }

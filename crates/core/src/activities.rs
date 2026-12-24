@@ -75,5 +75,6 @@ pub fn describe_activity(activity: &TaskActivity) -> String {
             Some(t) => format!("稍后提醒：{}", format_short_date_time(Some(t))),
             None => "设置了稍后提醒".into(),
         },
+        TaskActivityType::Unknown => "更新了任务".into(),
     }
 }

@@ -985,14 +985,14 @@ fn supports_custom_ranges_and_per_project_single_line_summary_overrides() {
     second_task.completed_at = Some("2026-12-06T03:00:00.000Z".into());
     let mut overrides = HashMap::new();
     overrides.insert(
-        "completed:p1".to_string(),
+        "completed:2026-12-01_2026-12-11:p1".to_string(),
         "这是手动修改后的甲项目总结".to_string(),
     );
     let (start, end) = week_bounds((2026, 12, 1), (2026, 12, 11));
     let empty_activities = Vec::new();
     let report = build_weekly_report(
-        &[first_task, second_task],
-        &[first, second],
+        &[first_task.clone(), second_task.clone()],
+        &[first.clone(), second.clone()],
         &BuildWeeklyReportOptions {
             week_offset: None,
             week_start: start,
@@ -1004,10 +1004,27 @@ fn supports_custom_ranges_and_per_project_single_line_summary_overrides() {
     assert_eq!(report.title, "工作小结");
     assert_eq!(report.week_word, "这段时间");
     assert_eq!(report.range_label, "2026.12.01 - 12.10");
+    assert_eq!(report.groups[0].override_key, "completed:2026-12-01_2026-12-11:p1");
     assert_eq!(report.groups[0].summary, "这是手动修改后的甲项目总结");
     assert!(report.groups[1].summary.contains("在「项目乙」完成了 1 项工作"));
     assert!(report.text.contains("这段时间"));
     assert!(report.markdown.contains("> 这是手动修改后的甲项目总结"));
+
+    // 更换时间范围后覆盖键变化，不应复用其他范围的手动小结。
+    let (other_start, other_end) = week_bounds((2026, 12, 1), (2026, 12, 12));
+    let other = build_weekly_report(
+        &[first_task, second_task],
+        &[first, second],
+        &BuildWeeklyReportOptions {
+            week_offset: None,
+            week_start: other_start,
+            week_end: other_end,
+            activities: &empty_activities,
+            summary_overrides: &overrides,
+        },
+    );
+    assert_ne!(other.groups[0].override_key, report.groups[0].override_key);
+    assert_ne!(other.groups[0].summary, "这是手动修改后的甲项目总结");
 }
 
 // ---------------- version / repeat / snooze ----------------
@@ -1061,4 +1078,21 @@ fn calculates_10_minutes_1_hour_and_tomorrow_0900() {
     let tomorrow = snooze_until(SnoozeOption::Tomorrow, now);
     assert_eq!(to_date_string(tomorrow.date_naive()), "2026-12-17");
     assert_eq!(to_time_string(tomorrow), "09:00");
+}
+
+
+#[test]
+fn current_project_export_without_project_filter_returns_no_tasks() {
+    let tasks = vec![make_task()];
+    let exported = filter_tasks_for_export(
+        &tasks,
+        TaskExportScope::CurrentProject,
+        TaskView::AllOpen,
+        None,
+        Some(TODAY),
+    );
+    assert!(
+        exported.is_empty(),
+        "没有项目筛选时不能按当前项目导出全部任务"
+    );
 }

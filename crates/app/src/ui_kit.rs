@@ -2,7 +2,7 @@
 
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Layout, Margin, Pos2,
-    Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 use eframe::egui::epaint::Shadow;
 
@@ -563,6 +563,44 @@ pub fn text_input(
     )
 }
 
+pub fn text_input_limited(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    max_chars: usize,
+) -> Response {
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .id(id)
+            .hint_text(RichText::new(hint).color(theme::faint()))
+            .desired_width(width)
+            .char_limit(max_chars)
+            .margin(egui::Margin::symmetric(11, 9)),
+    )
+}
+
+pub fn text_area_limited(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    rows: usize,
+    max_chars: usize,
+) -> Response {
+    ui.add(
+        egui::TextEdit::multiline(value)
+            .id(id)
+            .hint_text(RichText::new(hint).color(theme::faint()))
+            .desired_width(width)
+            .desired_rows(rows)
+            .char_limit(max_chars)
+            .margin(egui::Margin::same(10)),
+    )
+}
+
 pub fn text_area(
     ui: &mut Ui,
     id: egui::Id,
@@ -601,6 +639,17 @@ pub fn section_title(ui: &mut Ui, label: &str) -> Response {
 
 /// 自绘下拉选择器：点击后在 Tooltip 层弹出选项，避免被 Modal 层级遮挡。
 /// 返回新选中的下标。
+pub fn take_select_popup_open(ctx: &egui::Context) -> bool {
+    let id = egui::Id::unique("tm_select_popup_open");
+    let open = ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    ctx.data_mut(|d| d.insert_temp(id, false));
+    open
+}
+
+pub fn mark_popup_open(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("tm_select_popup_open"), true));
+}
+
 pub fn select(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -645,16 +694,24 @@ pub fn select(
         ),
         StrokeKind::Inside,
     );
-    painter.text(
-        Pos2::new(rect.left() + 12.0, rect.center().y),
-        Align2::LEFT_CENTER,
+    let text_color = if selected.is_some() {
+        theme::fg()
+    } else {
+        theme::muted()
+    };
+    let selected_galley = truncate_galley(
+        ui,
         selected_text,
         medium(13.0),
-        if selected.is_some() {
-            theme::fg()
-        } else {
-            theme::muted()
-        },
+        text_color,
+        (width - 42.0).max(24.0),
+        1,
+        None,
+    );
+    painter.galley(
+        Pos2::new(rect.left() + 12.0, rect.center().y - selected_galley.size().y * 0.5),
+        selected_galley,
+        text_color,
     );
     let caret = if was_open {
         egui_phosphor::regular::CARET_UP
@@ -686,12 +743,25 @@ pub fn select(
         open = !open;
         opened_now = open;
     }
+    if open {
+        // 下拉开启时 Esc 只关闭下拉，不能穿透到弹窗关闭逻辑。
+        let esc = ui
+            .ctx()
+            .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            open = false;
+            opened_now = false;
+        }
+    }
     let mut chosen = None;
     if open {
+        mark_popup_open(ui.ctx());
         let screen = ui.ctx().content_rect();
         let item_h = 34.0;
         let pad = 6.0;
-        let est_h = pad * 2.0 + item_h * options.len() as f32 + 2.0 * options.len().saturating_sub(1) as f32;
+        let max_list_h = 260.0;
+        let list_h = (item_h + 2.0) * options.len() as f32;
+        let est_h = pad * 2.0 + list_h.min(max_list_h);
         let mut y = rect.bottom() + 4.0;
         if y + est_h > screen.bottom() - 8.0 {
             y = (rect.top() - 4.0 - est_h).max(screen.top() + 8.0);
@@ -710,64 +780,87 @@ pub fn select(
                     .show(ui, |ui| {
                         ui.set_width(width - 2.0);
                         ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-                        for (index, option) in options.iter().enumerate() {
-                            let is_selected = selected == Some(index);
-                            let (option_rect, option_response) = ui.allocate_exact_size(
-                                Vec2::new((width - 14.0).max(80.0), item_h),
-                                Sense::click(),
-                            );
-                            let option_hovered = option_response.hovered();
-                            if is_selected || option_hovered {
-                                ui.painter().rect_filled(
-                                    option_rect,
-                                    8.0,
-                                    if is_selected {
-                                        theme::primary_soft()
+                        ScrollArea::vertical()
+                            .max_height(max_list_h)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+                                for (index, option) in options.iter().enumerate() {
+                                    let is_selected = selected == Some(index);
+                                    let (option_rect, option_response) = ui.allocate_exact_size(
+                                        Vec2::new((width - 14.0).max(80.0), item_h),
+                                        Sense::click(),
+                                    );
+                                    let option_hovered = option_response.hovered();
+                                    if is_selected || option_hovered {
+                                        ui.painter().rect_filled(
+                                            option_rect,
+                                            8.0,
+                                            if is_selected {
+                                                theme::primary_soft()
+                                            } else {
+                                                theme::surface_hover()
+                                            },
+                                        );
+                                    }
+                                    let option_color = if is_selected {
+                                        theme::primary()
                                     } else {
-                                        theme::surface_hover()
-                                    },
-                                );
-                            }
-                            ui.painter().text(
-                                Pos2::new(option_rect.left() + 10.0, option_rect.center().y),
-                                Align2::LEFT_CENTER,
-                                option.as_str(),
-                                medium(12.5),
-                                if is_selected {
-                                    theme::primary()
-                                } else {
-                                    theme::fg()
-                                },
-                            );
-                            if is_selected {
-                                let check_rect = Rect::from_center_size(
-                                    Pos2::new(option_rect.right() - 14.0, option_rect.center().y),
-                                    Vec2::splat(14.0),
-                                );
-                                paint_icon(
-                                    ui.painter(),
-                                    Icon::Check,
-                                    check_rect,
-                                    theme::primary(),
-                                    1.4,
-                                );
-                            }
-                            if option_hovered {
-                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                            }
-                            option_response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::accesskit::Role::Button,
-                                    true,
-                                    option.as_str(),
-                                )
+                                        theme::fg()
+                                    };
+                                    let max_text_w = (option_rect.width() - 20.0
+                                        - if is_selected { 18.0 } else { 2.0 })
+                                    .max(20.0);
+                                    let galley = truncate_galley(
+                                        ui,
+                                        option.as_str(),
+                                        medium(12.5),
+                                        option_color,
+                                        max_text_w,
+                                        1,
+                                        None,
+                                    );
+                                    ui.painter().galley(
+                                        Pos2::new(
+                                            option_rect.left() + 10.0,
+                                            option_rect.center().y - galley.size().y * 0.5,
+                                        ),
+                                        galley,
+                                        option_color,
+                                    );
+                                    if is_selected {
+                                        let check_rect = Rect::from_center_size(
+                                            Pos2::new(
+                                                option_rect.right() - 14.0,
+                                                option_rect.center().y,
+                                            ),
+                                            Vec2::splat(14.0),
+                                        );
+                                        paint_icon(
+                                            ui.painter(),
+                                            Icon::Check,
+                                            check_rect,
+                                            theme::primary(),
+                                            1.4,
+                                        );
+                                    }
+                                    if option_hovered {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    option_response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::Button,
+                                            true,
+                                            option.as_str(),
+                                        )
+                                    });
+                                    let option_response =
+                                        option_response.accessible_name(option.clone());
+                                    if option_response.clicked() {
+                                        chosen = Some(index);
+                                    }
+                                }
                             });
-                            let option_response =
-                                option_response.accessible_name(option.clone());
-                            if option_response.clicked() {
-                                chosen = Some(index);
-                            }
-                        }
                     });
             });
         let area_rect = area_response.response.rect;
@@ -786,13 +879,55 @@ pub fn select(
                     open = false;
                 }
             }
-            if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
-                open = false;
-            }
         }
     }
     ui.ctx().data_mut(|d| d.insert_temp(state_id, open));
     chosen
+}
+
+/// 左对齐的两栏/多栏布局；与 `Ui::columns` 不同，不启用 justified 排版，
+/// 避免换行文本被两端对齐拉出异常字间距。
+pub fn left_columns<R>(
+    ui: &mut Ui,
+    num_columns: usize,
+    add_contents: impl FnOnce(&mut [Ui]) -> R,
+) -> R {
+    let num_columns = num_columns.max(1);
+    let spacing = ui.spacing().item_spacing.x;
+    let total_spacing = spacing * (num_columns.saturating_sub(1)) as f32;
+    let column_width = (ui.available_width() - total_spacing) / num_columns as f32;
+    let top_left = ui.cursor().min;
+    let bottom = ui.max_rect().bottom();
+    let mut columns: Vec<Ui> = (0..num_columns)
+        .map(|index| {
+            let pos = top_left + Vec2::new(index as f32 * (column_width + spacing), 0.0);
+            let child_rect = Rect::from_min_max(
+                pos,
+                Pos2::new(pos.x + column_width, bottom),
+            );
+            let mut column = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(child_rect)
+                    .layout(Layout::top_down(Align::LEFT)),
+            );
+            column.set_width(column_width);
+            column
+        })
+        .collect();
+    let result = add_contents(&mut columns[..]);
+    let mut max_column_width = column_width;
+    let mut max_height = 0.0_f32;
+    for column in &columns {
+        max_column_width = max_column_width.max(column.min_rect().width());
+        max_height = max_height.max(column.min_size().y);
+    }
+    let total_required_width = total_spacing + max_column_width * num_columns as f32;
+    let size = Vec2::new(
+        ui.available_width().max(total_required_width),
+        max_height,
+    );
+    ui.advance_cursor_after_rect(Rect::from_min_size(top_left, size));
+    result
 }
 
 // ---------------- 胶囊 / 徽标 ----------------

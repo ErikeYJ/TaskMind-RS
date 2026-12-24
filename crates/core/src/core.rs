@@ -2,7 +2,9 @@ use crate::backup::{
     is_auto_backup_due, prune_backup_files, sqlite_snapshot, timestamp_for_file, write_backup_zip,
 };
 use crate::constants::{
-    DEFAULT_PROJECT_COLOR, MAX_SCREENSHOTS_PER_TASK, UNDO_TIMEOUT_MS, UNASSIGNED_PROJECT_FILTER,
+    DEFAULT_PROJECT_COLOR, MAX_SCREENSHOTS_PER_TASK, MAX_SEARCH_QUERY_CHARS,
+    MAX_TASK_CLIENT_CHARS, MAX_TASK_CONTENT_CHARS, MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS,
+    UNDO_TIMEOUT_MS, UNASSIGNED_PROJECT_FILTER,
 };
 use crate::date::{
     format_timestamp, get_today_string, is_valid_date_string, is_valid_time_string, now_iso,
@@ -68,11 +70,19 @@ struct PreparedTask {
     saved_images: Vec<SavedImage>,
 }
 
+fn check_text_limit(value: &str, max_chars: usize, label: &str) -> AppResult<()> {
+    if value.chars().count() > max_chars {
+        return Err(AppError::new(format!("{label}最多 {max_chars} 个字")));
+    }
+    Ok(())
+}
+
 fn clean_title(title: &str) -> AppResult<String> {
     let value = title.trim();
     if value.is_empty() {
         return Err(AppError::new("任务名称不能为空"));
     }
+    check_text_limit(value, MAX_TASK_TITLE_CHARS, "任务名称")?;
     Ok(value.to_string())
 }
 
@@ -299,6 +309,7 @@ impl Core {
         if trimmed.is_empty() {
             return Ok(Vec::new());
         }
+        check_text_limit(trimmed, MAX_SEARCH_QUERY_CHARS, "搜索关键词")?;
         self.db.task_search(trimmed, 50)
     }
 
@@ -409,6 +420,18 @@ impl Core {
 
     fn prepare_create(&self, input: &CreateTaskInput, now: &str) -> AppResult<PreparedTask> {
         let title = clean_title(&input.title)?;
+        let content = input.content.as_deref().unwrap_or("").trim();
+        check_text_limit(content, MAX_TASK_CONTENT_CHARS, "任务内容")?;
+        let client = input
+            .client
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        if let Some(client) = client {
+            check_text_limit(client, MAX_TASK_CLIENT_CHARS, "客户 / 来源")?;
+        }
+        let notes = input.notes.as_deref().unwrap_or("").trim();
+        check_text_limit(notes, MAX_TASK_NOTES_CHARS, "备注")?;
         let due = normalize_due(input.due_date.as_deref(), input.due_time.as_deref())?;
         if input.screenshots.len() > MAX_SCREENSHOTS_PER_TASK {
             return Err(AppError::new(format!(
@@ -430,14 +453,9 @@ impl Core {
         let row = TaskRow {
             id: Uuid::new_v4().to_string(),
             title,
-            content: input.content.as_deref().unwrap_or("").trim().to_string(),
-            client: input
-                .client
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string),
-            notes: input.notes.as_deref().unwrap_or("").trim().to_string(),
+            content: content.to_string(),
+            client: client.map(str::to_string),
+            notes: notes.to_string(),
             project_id,
             due_date: due.0,
             due_time: due.1,
@@ -542,17 +560,24 @@ impl Core {
             updated.title = clean_title(title)?;
         }
         if let Some(content) = &patch.content {
-            updated.content = content.trim().to_string();
+            let value = content.trim();
+            check_text_limit(value, MAX_TASK_CONTENT_CHARS, "任务内容")?;
+            updated.content = value.to_string();
         }
         if let Some(client) = &patch.client {
-            updated.client = client
+            let value = client
                 .as_deref()
                 .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string);
+                .filter(|v| !v.is_empty());
+            if let Some(client) = value {
+                check_text_limit(client, MAX_TASK_CLIENT_CHARS, "客户 / 来源")?;
+            }
+            updated.client = value.map(str::to_string);
         }
         if let Some(notes) = &patch.notes {
-            updated.notes = notes.trim().to_string();
+            let value = notes.trim();
+            check_text_limit(value, MAX_TASK_NOTES_CHARS, "备注")?;
+            updated.notes = value.to_string();
         }
         if let Some(rule) = &patch.repeat_rule {
             updated.repeat_rule = rule.map(|r| r.as_str().to_string());

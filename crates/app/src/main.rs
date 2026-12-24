@@ -4,6 +4,7 @@ mod add_task;
 mod ai;
 mod autostart;
 mod ball;
+mod date_picker;
 mod export_ui;
 mod media;
 mod screenshots;
@@ -81,9 +82,10 @@ fn main() -> Result<(), eframe::Error> {
     let start_hidden = std::env::args().any(|arg| arg == "--hidden");
     let data_dir = ui::resolve_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
-    let window_settings = taskmind_core::settings::Settings::load(&data_dir)
-        .map(|settings| settings.public().window)
-        .ok();
+    let loaded_settings = taskmind_core::settings::Settings::load(&data_dir).ok();
+    let window_settings = loaded_settings
+        .as_ref()
+        .map(|settings| settings.public().window);
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([1200.0, 800.0])
         .with_min_inner_size([980.0, 640.0])
@@ -153,6 +155,8 @@ struct TaskMindApp {
     shared: Arc<Shared>,
     allow_close: bool,
     main_hidden: bool,
+    hide_grace_frames: u8,
+    main_dark_applied: Option<bool>,
     ball_window_styled: bool,
     window_icons_applied: bool,
 }
@@ -186,6 +190,8 @@ impl TaskMindApp {
             shared,
             allow_close: false,
             main_hidden: start_hidden,
+            hide_grace_frames: if start_hidden { 4 } else { 0 },
+            main_dark_applied: None,
             ball_window_styled: false,
             window_icons_applied: false,
         }
@@ -512,6 +518,40 @@ fn apply_embedded_window_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+#[cfg(windows)]
+fn is_window_visible(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    unsafe { IsWindowVisible(hwnd) != 0 }
+}
+
+#[cfg(windows)]
+fn apply_main_window_dark_mode(hwnd: windows_sys::Win32::Foundation::HWND, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    let value: i32 = if dark { 1 } else { 0 };
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &value as *const _ as _,
+            4,
+        );
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 // ---------------- 透明置顶浮球（窗口样式） ----------------
 
 #[cfg(windows)]
@@ -603,14 +643,35 @@ fn style_ball_window(hwnd: windows_sys::Win32::Foundation::HWND) {
 
 impl eframe::App for TaskMindApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.main_hidden && self.hide_grace_frames > 0 {
+            // eframe 首帧 post_rendering 会无条件把根窗口设为可见，
+            // 隐藏启动时在最初几帧持续压回隐藏状态。
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            self.hide_grace_frames -= 1;
+            ctx.request_repaint();
+        }
         #[cfg(windows)]
-        if !self.window_icons_applied {
-            if let Some(hwnd) = find_main_window() {
+        if let Some(hwnd) = find_main_window() {
+            if !self.window_icons_applied {
                 apply_embedded_window_icons(hwnd);
                 self.window_icons_applied = true;
-            } else {
-                ctx.request_repaint();
             }
+            if is_window_visible(hwnd) {
+                let want_dark = theme::dark();
+                if self.main_dark_applied != Some(want_dark) {
+                    apply_main_window_dark_mode(hwnd, want_dark);
+                    self.main_dark_applied = Some(want_dark);
+                }
+            } else {
+                // 窗口尚不可见时设置 DWM 深色属性可能被系统忽略，可见后再应用。
+                self.main_dark_applied = None;
+                if !self.main_hidden {
+                    ctx.request_repaint();
+                }
+            }
+        } else {
+            ctx.request_repaint();
         }
         if !self.main_hidden {
             self.main_ui.observe_window_state(ctx);

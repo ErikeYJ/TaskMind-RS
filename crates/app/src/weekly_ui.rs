@@ -126,7 +126,7 @@ impl WeeklyUi {
         if !self.open {
             return WeeklyAction::None;
         }
-        if self.dirty || self.report.is_none() {
+        if self.dirty {
             if let Err(error) = self.rebuild(core) {
                 self.error = error;
                 self.report = None;
@@ -148,7 +148,7 @@ impl WeeklyUi {
         let mut override_updates: Vec<(String, String)> = Vec::new();
         let mut override_resets: Vec<String> = Vec::new();
 
-        egui::Modal::new(Id::unique("tm_weekly_report"))
+        let modal = egui::Modal::new(Id::unique("tm_weekly_report"))
             .frame(
                 Frame::new()
                     .fill(theme::surface())
@@ -433,6 +433,9 @@ impl WeeklyUi {
                     );
                 });
             });
+        if modal.backdrop_response.clicked() {
+            close = true;
+        }
 
         if toggle_custom {
             self.custom_mode = !self.custom_mode;

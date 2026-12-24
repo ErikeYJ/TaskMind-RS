@@ -10,10 +10,14 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use taskmind_core::constants::{
-    APP_VERSION, MAX_SCREENSHOTS_PER_TASK, PROJECT_COLORS, UNDO_TIMEOUT_MS,
-    UNASSIGNED_PROJECT_FILTER,
+    APP_VERSION, MAX_SCREENSHOTS_PER_TASK, MAX_SEARCH_QUERY_CHARS, MAX_TASK_CLIENT_CHARS,
+    MAX_TASK_CONTENT_CHARS, MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, PROJECT_COLORS,
+    UNDO_TIMEOUT_MS, UNASSIGNED_PROJECT_FILTER,
 };
-use taskmind_core::backup::{apply_pending_import, create_pre_migration_backup_if_needed};
+use taskmind_core::activities::describe_activity;
+use taskmind_core::backup::{
+    apply_pending_import, cleanup_orphan_imports, create_pre_migration_backup_if_needed,
+};
 use taskmind_core::core::Core;
 use taskmind_core::media::MediaService;
 use taskmind_core::reminder::ReminderEngine;
@@ -47,6 +51,9 @@ use crate::{BallState, Shared};
 
 
 pub fn install_style(ctx: &Context) {
+    // 窗口标题栏深浅色由 main.rs 直接通过 DWM 属性控制，关闭 egui-winit 自带的
+    // SetTheme 同步，避免它在随后重置深色标题栏状态。
+    ctx.options_mut(|options| options.sync_window_theme = false);
     crate::setup_cjk_fonts(ctx);
     theme::apply_style(ctx, taskmind_core::settings::ThemeMode::Light);
 }
@@ -197,21 +204,6 @@ fn actions_for(status: TaskStatus) -> &'static [(TaskAction, bool)] {
     }
 }
 
-fn activity_label(kind: taskmind_core::models::TaskActivityType) -> &'static str {
-    use taskmind_core::models::TaskActivityType as K;
-    match kind {
-        K::Created => "创建任务",
-        K::Started => "开始",
-        K::Suspended => "挂起",
-        K::Resumed => "恢复",
-        K::Completed => "完成",
-        K::Restored => "还原",
-        K::ProjectChanged => "调整项目",
-        K::DueChanged => "调整截止时间",
-        K::Snoozed => "稍后提醒",
-    }
-}
-
 fn modal_frame() -> Frame {
     Frame::new()
         .fill(theme::surface())
@@ -219,6 +211,57 @@ fn modal_frame() -> Frame {
         .shadow(crate::ui_kit::shadow_strong())
         .inner_margin(Margin::same(24))
         .stroke(Stroke::new(1.0, theme::border()))
+}
+
+pub(crate) fn project_dropdown_label(project: &Project) -> String {
+    if project.archived_at.is_some() {
+        format!("{}（已归档）", project.name)
+    } else {
+        project.name.clone()
+    }
+}
+
+fn draw_ai_banner(ui: &mut Ui) -> bool {
+    let mut open_settings = false;
+    Frame::new()
+        .fill(theme::warning_soft())
+        .stroke(Stroke::new(1.0, theme::warning_border()))
+        .corner_radius(12.0)
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                ui_kit::paint_icon(ui.painter(), Icon::Sparkles, rect, theme::warning(), 1.3);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui_kit::button(
+                        ui,
+                        "去设置",
+                        None,
+                        ButtonVariant::Secondary,
+                        ButtonSize::Xs,
+                    )
+                    .clicked()
+                    {
+                        open_settings = true;
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(
+                                    "AI 识别还没配置。你仍然可以手动添加任务和截图；配置 Key 后，Ctrl+V 粘贴截图就能自动填写。",
+                                )
+                                .size(12.0)
+                                .color(theme::warning()),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+            });
+        });
+    open_settings
 }
 
 // ---------------- 表单 / 事件状态 ----------------
@@ -234,6 +277,7 @@ struct ToastMsg {
     text: String,
     tone: ToastTone,
     until: Instant,
+    show_undo: bool,
 }
 
 struct TaskForm {
@@ -265,6 +309,7 @@ struct ProjectForm {
 enum CardEvent {
     Open,
     ToggleSelect,
+    RangeSelect,
     Action(TaskAction),
 }
 
@@ -295,6 +340,7 @@ pub struct MainUi {
     detail_id: Option<String>,
     detail_task: Option<Task>,
     detail_activities: Vec<TaskActivity>,
+    detail_scroll_to_top: bool,
     detail_checklist_input: String,
     detail_checklist_editing: Option<String>,
     detail_checklist_edit_title: String,
@@ -302,6 +348,7 @@ pub struct MainUi {
     lightbox: Option<LightboxState>,
     confirm_delete_screenshot: Option<ScreenshotMeta>,
     batch_delete_confirm: Option<Vec<String>>,
+    project_delete_confirm: Option<String>,
     checklist_complete_prompt: Option<String>,
     search_open: bool,
     intake_tx: Sender<IntakeOutcome>,
@@ -314,6 +361,7 @@ pub struct MainUi {
 
     selection_mode: bool,
     selected: HashSet<String>,
+    selection_anchor: Option<String>,
     logo_tex: Option<egui::TextureHandle>,
 
     toast_msg: Option<ToastMsg>,
@@ -348,6 +396,7 @@ impl MainUi {
     ) -> Self {
         let mut startup_notices: Vec<(String, bool)> = Vec::new();
         let pending_import = apply_pending_import(&data_dir);
+        cleanup_orphan_imports(&data_dir);
         if pending_import.applied {
             startup_notices.push(("已导入备份数据".to_string(), false));
         }
@@ -376,6 +425,12 @@ impl MainUi {
         if let Ok(mut ball_state) = ball.lock() {
             ball_state.apply_settings(&initial_ball);
         }
+        // 开机自启偏好可能来自旧版共享设置或备份导入：启动时按当前 exe 路径同步 Run 项。
+        if core.settings.public().autostart {
+            if let Err(error) = crate::autostart::set_enabled(true) {
+                startup_notices.push((format!("同步开机自启失败：{error}"), true));
+            }
+        }
         let (intake_tx, intake_rx) = mpsc::channel();
         let media = MediaService::new(&data_dir);
         let mut ui = Self {
@@ -396,6 +451,7 @@ impl MainUi {
             detail_id: None,
             detail_task: None,
             detail_activities: Vec::new(),
+            detail_scroll_to_top: false,
             detail_checklist_input: String::new(),
             detail_checklist_editing: None,
             detail_checklist_edit_title: String::new(),
@@ -403,6 +459,7 @@ impl MainUi {
             lightbox: None,
             confirm_delete_screenshot: None,
             batch_delete_confirm: None,
+            project_delete_confirm: None,
             checklist_complete_prompt: None,
             intake_tx,
             intake_rx,
@@ -414,6 +471,7 @@ impl MainUi {
             focus_search: false,
             selection_mode: false,
             selected: HashSet::new(),
+            selection_anchor: None,
             logo_tex: None,
             toast_msg: None,
             undo_tokens: Vec::new(),
@@ -607,15 +665,20 @@ impl MainUi {
     }
 
     fn toast(&mut self, text: impl Into<String>, tone: ToastTone) {
-        let duration_ms = if self.undo_tokens.is_empty() {
-            3000
-        } else {
-            UNDO_TIMEOUT_MS
-        };
         self.toast_msg = Some(ToastMsg {
             text: text.into(),
             tone,
-            until: Instant::now() + Duration::from_millis(duration_ms),
+            until: Instant::now() + Duration::from_millis(3000),
+            show_undo: false,
+        });
+    }
+
+    fn toast_with_undo(&mut self, text: impl Into<String>, tone: ToastTone) {
+        self.toast_msg = Some(ToastMsg {
+            text: text.into(),
+            tone,
+            until: Instant::now() + Duration::from_millis(UNDO_TIMEOUT_MS),
+            show_undo: true,
         });
     }
 
@@ -687,6 +750,7 @@ impl MainUi {
 
     fn open_task(&mut self, id: &str) {
         self.detail_id = Some(id.to_string());
+        self.detail_scroll_to_top = true;
         self.detail_checklist_input.clear();
         self.detail_checklist_editing = None;
         self.detail_checklist_edit_title.clear();
@@ -721,6 +785,7 @@ impl MainUi {
     fn clear_selection(&mut self) {
         self.selection_mode = false;
         self.selected.clear();
+        self.selection_anchor = None;
     }
 
     fn open_add_form(&mut self) {
@@ -882,14 +947,26 @@ impl MainUi {
         if ids.is_empty() {
             return;
         }
+        let changed = self
+            .tasks
+            .iter()
+            .filter(|task| {
+                self.selected.contains(&task.id)
+                    && task.project_id.as_deref() != project_id.as_deref()
+            })
+            .count();
         match self.core.batch_set_project(&ids, project_id.as_deref()) {
-            Ok(result) => {
+            Ok(_) => {
                 self.clear_selection();
                 self.refresh();
-                self.toast(
-                    format!("已移动 {} 个任务", result.updated),
-                    ToastTone::Success,
-                );
+                if changed == 0 {
+                    self.toast("所选任务已在目标项目中", ToastTone::Info);
+                } else {
+                    self.toast(
+                        format!("已移动 {changed} 个任务"),
+                        ToastTone::Success,
+                    );
+                }
             }
             Err(error) => self.toast(error.0, ToastTone::Error),
         }
@@ -908,7 +985,7 @@ impl MainUi {
                 }
                 self.selected.remove(id);
                 self.refresh();
-                self.toast("任务已删除", ToastTone::Info);
+                self.toast_with_undo("任务已删除", ToastTone::Info);
             }
             Err(error) => self.toast(error.0, ToastTone::Error),
         }
@@ -932,7 +1009,14 @@ impl MainUi {
                 }
                 self.clear_selection();
                 self.refresh();
-                self.toast(format!("已删除 {} 个任务", result.deleted), ToastTone::Info);
+                if result.deleted == 1 {
+                    self.toast_with_undo("任务已删除", ToastTone::Info);
+                } else {
+                    self.toast_with_undo(
+                        format!("已删除 {} 个任务", result.deleted),
+                        ToastTone::Info,
+                    );
+                }
             }
             Err(error) => self.toast(error.0, ToastTone::Error),
         }
@@ -1087,7 +1171,7 @@ impl MainUi {
                     self.view = TaskView::AllOpen;
                 }
                 self.refresh();
-                self.toast("项目已删除", ToastTone::Info);
+                self.toast_with_undo("项目已删除", ToastTone::Info);
             }
             Err(error) => self.toast(error.0, ToastTone::Error),
         }
@@ -1179,6 +1263,7 @@ impl MainUi {
             }
         }
 
+        let select_popup_open = ui_kit::take_select_popup_open(&ctx);
         let (ctrl_k, ctrl_n, esc) = ctx.input(|i| {
             (
                 i.key_pressed(egui::Key::K) && i.modifiers.command,
@@ -1196,7 +1281,7 @@ impl MainUi {
                 self.focus_search = true;
             }
         }
-        if esc && !onboarding_visible {
+        if esc && !onboarding_visible && !select_popup_open {
             if self.lightbox.is_some() {
                 self.lightbox = None;
             } else if self.confirm_delete_screenshot.is_some() {
@@ -1205,6 +1290,8 @@ impl MainUi {
                 self.batch_delete_confirm = None;
             } else if self.checklist_complete_prompt.is_some() {
                 self.checklist_complete_prompt = None;
+            } else if self.project_delete_confirm.is_some() {
+                self.project_delete_confirm = None;
             } else if self.weekly.open {
                 self.weekly.open = false;
             } else if self.export.open {
@@ -1255,6 +1342,7 @@ impl MainUi {
         self.show_add_dialog(&ctx);
         self.show_task_form(&ctx);
         self.show_project_form(&ctx);
+        self.show_project_delete_confirm(&ctx);
         self.show_search(&ctx);
         self.show_screenshot_confirm(&ctx);
         self.show_batch_delete_confirm(&ctx);
@@ -1360,7 +1448,7 @@ impl MainUi {
         );
         let has_key = self.core.settings.public().has_api_key;
         egui::Panel::bottom("tm_sidebar_footer")
-            .exact_size(72.0)
+            .exact_size(if has_key { 72.0 } else { 124.0 })
             .resizable(false)
             .frame(Frame::new().fill(theme::surface_soft()))
             .show(ui, |ui| {
@@ -1597,7 +1685,7 @@ impl MainUi {
         }
     }
 
-    fn sidebar_footer(&mut self, ui: &mut Ui, _has_key: bool) {
+    fn sidebar_footer(&mut self, ui: &mut Ui, has_key: bool) {
         let full = ui.max_rect();
         ui.painter().hline(
             full.x_range(),
@@ -1610,6 +1698,71 @@ impl MainUi {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
                 let width = ui.available_width();
+                if !has_key {
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
+                    let hovered = response.hovered();
+                    ui.painter().rect_filled(
+                        rect,
+                        10.0,
+                        if hovered {
+                            theme::surface_hover()
+                        } else {
+                            theme::warning_soft()
+                        },
+                    );
+                    ui.painter().rect_stroke(
+                        rect,
+                        10.0,
+                        Stroke::new(1.0, theme::warning_border()),
+                        StrokeKind::Inside,
+                    );
+                    let icon_rect = Rect::from_center_size(
+                        Pos2::new(rect.left() + 20.0, rect.center().y),
+                        Vec2::splat(14.0),
+                    );
+                    ui_kit::paint_icon(
+                        ui.painter(),
+                        Icon::Sparkles,
+                        icon_rect,
+                        theme::warning(),
+                        1.3,
+                    );
+                    let text = "AI 识别未配置，贴图后可手动填写";
+                    let galley = ui_kit::truncate_galley(
+                        ui,
+                        text,
+                        ui_kit::font(11.5),
+                        theme::warning(),
+                        (rect.width() - 44.0).max(40.0),
+                        2,
+                        Some(15.0),
+                    );
+                    ui.painter().galley(
+                        Pos2::new(
+                            rect.left() + 32.0,
+                            rect.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        theme::warning(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::accesskit::Role::Button,
+                            true,
+                            "AI 识别未配置，贴图后可手动填写",
+                        )
+                    });
+                    let response = response
+                        .accessible_name("AI 识别未配置，贴图后可手动填写".to_string());
+                    if response.clicked() {
+                        open_settings = true;
+                    }
+                    if response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    ui.add_space(4.0);
+                }
                 let resp = sidebar_nav_item(
                     ui,
                     width,
@@ -1849,6 +2002,9 @@ impl MainUi {
     }
 
     fn main_area(&mut self, ui: &mut Ui) {
+        let settings = self.core.settings.public();
+        let show_ai_banner = settings.onboarding_completed && !settings.has_api_key;
+        let mut open_settings = false;
         ScrollArea::vertical()
             .auto_shrink([false; 2])
             .id_salt("tm_main_scroll")
@@ -1862,12 +2018,21 @@ impl MainUi {
                     ui.add_space(side);
                     ui.vertical(|ui| {
                         ui.set_width(content_width);
+                        if show_ai_banner {
+                            if draw_ai_banner(ui) {
+                                open_settings = true;
+                            }
+                            ui.add_space(12.0);
+                        }
                         self.task_list(ui);
                     });
                     ui.add_space(32.0);
                 });
                 ui.add_space(32.0);
             });
+        if open_settings {
+            self.settings.open_from(&self.core.settings.public());
+        }
     }
 
     fn task_list(&mut self, ui: &mut Ui) {
@@ -2032,10 +2197,12 @@ impl MainUi {
             } else {
                 self.selection_mode = true;
                 self.selected.clear();
+                self.selection_anchor = None;
             }
         }
         if select_all {
             self.selected = tasks.iter().map(|task| task.id.clone()).collect();
+            self.selection_anchor = None;
         }
         if clear_selection {
             self.clear_selection();
@@ -2058,15 +2225,19 @@ impl MainUi {
         }
 
         let projects = self.projects.clone();
+        let archived_projects = self.archived_projects.clone();
         let hide_project_badge = self.project_filter.is_some();
         let mut events: Vec<(String, CardEvent)> = Vec::new();
         for task in &tasks {
             let project = if hide_project_badge {
                 None
             } else {
-                task.project_id
-                    .as_deref()
-                    .and_then(|id| projects.iter().find(|project| project.id == id))
+                task.project_id.as_deref().and_then(|id| {
+                    projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .or_else(|| archived_projects.iter().find(|project| project.id == id))
+                })
             };
             let selected = self.selected.contains(&task.id);
             if let Some(event) = draw_task_card(ui, task, project, self.selection_mode, selected) {
@@ -2082,7 +2253,24 @@ impl MainUi {
                     if self.selected.contains(&id) {
                         self.selected.remove(&id);
                     } else {
-                        self.selected.insert(id);
+                        self.selected.insert(id.clone());
+                    }
+                    self.selection_anchor = Some(id);
+                }
+                CardEvent::RangeSelect => {
+                    self.selection_mode = true;
+                    let anchor = self.selection_anchor.clone().unwrap_or_else(|| id.clone());
+                    let from = tasks.iter().position(|task| task.id == anchor);
+                    let to = tasks.iter().position(|task| task.id == id);
+                    if let (Some(from), Some(to)) = (from, to) {
+                        let (lo, hi) = if from <= to { (from, to) } else { (to, from) };
+                        for task in &tasks[lo..=hi] {
+                            self.selected.insert(task.id.clone());
+                        }
+                        self.selection_anchor = Some(anchor);
+                    } else {
+                        self.selected.insert(id.clone());
+                        self.selection_anchor = Some(id);
                     }
                 }
                 CardEvent::Action(action) => self.run_action(&id, action),
@@ -2365,10 +2553,15 @@ impl MainUi {
         ui_kit::hairline(ui, theme::border());
         ui.add_space(14.0);
 
-        ScrollArea::vertical()
+        let detail_scroll = ScrollArea::vertical()
             .auto_shrink([false; 2])
-            .id_salt("tm_detail_scroll")
-            .show(ui, |ui| {
+            .id_salt("tm_detail_scroll");
+        let detail_scroll = if self.detail_scroll_to_top {
+            detail_scroll.vertical_scroll_offset(0.0)
+        } else {
+            detail_scroll
+        };
+        detail_scroll.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
 
                 // info grid
@@ -2384,7 +2577,15 @@ impl MainUi {
                             .spacing([18.0, 11.0])
                             .show(ui, |ui| {
                                 let field_label = |ui: &mut Ui, label: &str| {
-                                    ui_kit::field_label(ui, label);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(label)
+                                                .size(12.0)
+                                                .family(ui_kit::medium_family())
+                                                .color(theme::muted()),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    );
                                     ui.add_space(4.0);
                                 };
                                 ui.vertical(|ui| {
@@ -2480,7 +2681,7 @@ impl MainUi {
                     || task.snooze_until.is_some();
                 if show_repeat || show_snooze {
                     if show_repeat && show_snooze {
-                        ui.columns(2, |cols| {
+                        ui_kit::left_columns(ui, 2, |cols| {
                             if let Some(rule) = task.repeat_rule {
                                 detail_repeat_card(
                                     &mut cols[0],
@@ -2865,18 +3066,7 @@ impl MainUi {
                             ui_kit::text(ui, "暂无活动记录", 12.5, false, theme::muted());
                         }
                         for activity in self.detail_activities.iter().rev().take(30) {
-                            let mut line = activity_label(activity.kind).to_string();
-                            if let (Some(from), Some(to)) =
-                                (&activity.from_value, &activity.to_value)
-                            {
-                                if activity.kind
-                                    != taskmind_core::models::TaskActivityType::Created
-                                {
-                                    line = format!("{line}：{} → {}", from, to);
-                                } else if !to.is_empty() {
-                                    line = format!("{line}（{to}）");
-                                }
-                            }
+                            let line = describe_activity(activity);
                             ui.horizontal(|ui| {
                                 let (dot_rect, _) =
                                     ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
@@ -2902,6 +3092,7 @@ impl MainUi {
                     });
                 ui.add_space(12.0);
             });
+        self.detail_scroll_to_top = false;
 
         if add_checklist {
             let value = self.detail_checklist_input.trim().to_string();
@@ -2941,7 +3132,7 @@ impl MainUi {
             self.open_edit_form(&task);
         }
         if delete_clicked {
-            self.delete_task(&task.id);
+            self.batch_delete_confirm = Some(vec![task.id.clone()]);
         }
         if !checklist_ops.is_empty() {
             let mut changed = false;
@@ -3064,13 +3255,15 @@ impl MainUi {
         let Some(mut dialog) = self.add_dialog.take() else {
             return;
         };
-        let projects = self.projects.clone();
+        let active_projects = self.projects.clone();
+        let mut projects = active_projects.clone();
+        projects.extend(self.archived_projects.iter().cloned());
         let action = dialog.show(ctx, &projects, &self.data_dir);
         if matches!(
             &action,
             AddDialogAction::None | AddDialogAction::PickFiles
         ) {
-            dialog.tick_project_suggestion(ctx, &self.core, &projects);
+            dialog.tick_project_suggestion(ctx, &self.core, &active_projects);
         }
         match action {
             AddDialogAction::None => {
@@ -3278,19 +3471,24 @@ impl MainUi {
             .frame(modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(440.0);
+                let (title, body) = if count == 1 {
+                    (
+                        "删除这个任务？",
+                        "删除后可在 10 秒内撤销。".to_string(),
+                    )
+                } else {
+                    (
+                        "删除选中的任务？",
+                        format!("将删除 {count} 个任务，删除后可在 10 秒内撤销。"),
+                    )
+                };
                 ui.label(
-                    RichText::new("删除选中的任务？")
+                    RichText::new(title)
                         .font(ui_kit::display(21.0))
                         .color(theme::fg()),
                 );
                 ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!(
-                        "将删除 {count} 个任务，删除后可在 10 秒内撤销。"
-                    ))
-                    .size(13.0)
-                    .color(theme::fg()),
-                );
+                ui.label(RichText::new(body).size(13.0).color(theme::fg()));
                 ui.add_space(12.0);
                 ui_kit::hairline(ui, theme::border());
                 ui.add_space(10.0);
@@ -3326,9 +3524,82 @@ impl MainUi {
         }
         if confirm {
             self.batch_delete_confirm = None;
-            self.batch_delete(ids);
+            if ids.len() == 1 {
+                self.delete_task(&ids[0]);
+            } else {
+                self.batch_delete(ids);
+            }
         } else if cancel {
             self.batch_delete_confirm = None;
+        }
+    }
+
+    fn show_project_delete_confirm(&mut self, ctx: &Context) {
+        let Some(id) = self.project_delete_confirm.clone() else {
+            return;
+        };
+        let name = self
+            .project_by_id(Some(&id))
+            .map(|project| project.name.clone())
+            .unwrap_or_else(|| "该项目".to_string());
+        let mut confirm = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(Id::unique("tm_project_delete_confirm"))
+            .frame(modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(
+                    RichText::new("删除项目？")
+                        .font(ui_kit::display(21.0))
+                        .color(theme::fg()),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!(
+                        "将删除项目「{name}」，项目下的任务会保留但不再关联项目。删除后可在 10 秒内撤销。"
+                    ))
+                    .size(13.0)
+                    .color(theme::fg()),
+                );
+                ui.add_space(12.0);
+                ui_kit::hairline(ui, theme::border());
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::button(
+                            ui,
+                            "删除项目",
+                            Some(Icon::Trash2),
+                            ButtonVariant::Danger,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            confirm = true;
+                        }
+                        if ui_kit::button(
+                            ui,
+                            "取消",
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+        if modal.backdrop_response.clicked() {
+            cancel = true;
+        }
+        if confirm {
+            self.project_delete_confirm = None;
+            self.project_form = None;
+            self.delete_project(&id);
+        } else if cancel {
+            self.project_delete_confirm = None;
         }
     }
 
@@ -3338,7 +3609,8 @@ impl MainUi {
         let Some(mut form) = self.task_form.take() else {
             return;
         };
-        let projects = self.projects.clone();
+        let mut projects = self.projects.clone();
+        projects.extend(self.archived_projects.iter().cloned());
         let today_now = now_local();
         let today = get_today_string(today_now);
         let tomorrow = get_today_string(today_now + ChronoDuration::days(1));
@@ -3351,7 +3623,7 @@ impl MainUi {
         let mut submit = false;
         let mut project_create: Option<(String, String)> = None;
 
-        egui::Modal::new(Id::unique("tm_task_form"))
+        let modal = egui::Modal::new(Id::unique("tm_task_form"))
             .frame(modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(580.0);
@@ -3371,12 +3643,13 @@ impl MainUi {
                         ui.set_min_width(ui.available_width());
                     let title_label = ui_kit::field_label(ui, "标题");
                     ui.add_space(4.0);
-                    let title_resp = ui_kit::text_input(
+                    let title_resp = ui_kit::text_input_limited(
                         ui,
                         Id::unique("tm_task_title"),
                         &mut form.title,
                         "要做什么？",
                         f32::INFINITY,
+                        MAX_TASK_TITLE_CHARS,
                     )
                     .labelled_by(title_label.id);
                     if form.focus_title {
@@ -3387,33 +3660,37 @@ impl MainUi {
 
                     let content_label = ui_kit::field_label(ui, "内容");
                     ui.add_space(4.0);
-                    ui_kit::text_area(
+                    ui_kit::text_area_limited(
                         ui,
                         Id::unique("tm_task_content"),
                         &mut form.content,
                         "任务说明（可选）",
                         f32::INFINITY,
                         3,
+                        MAX_TASK_CONTENT_CHARS,
                     )
                     .labelled_by(content_label.id);
                     ui.add_space(10.0);
 
-                    ui.columns(2, |cols| {
+                    ui_kit::left_columns(ui, 2, |cols| {
                         let left = &mut cols[0];
                         ui_kit::field_label(left, "客户 / 来源");
                         left.add_space(4.0);
-                        ui_kit::text_input(
+                        ui_kit::text_input_limited(
                             left,
                             Id::unique("tm_task_client"),
                             &mut form.client,
                             "客户名称（可选）",
                             f32::INFINITY,
+                            MAX_TASK_CLIENT_CHARS,
                         );
                         let right = &mut cols[1];
                         ui_kit::field_label(right, "项目");
                         right.add_space(4.0);
                         let mut options = vec!["未关联项目".to_string()];
-                        options.extend(projects.iter().map(|project| project.name.clone()));
+                        options.extend(
+                            projects.iter().map(project_dropdown_label),
+                        );
                         let selected_idx = form.project_id.as_ref().and_then(|id| {
                             projects
                                 .iter()
@@ -3460,21 +3737,22 @@ impl MainUi {
 
                     ui_kit::field_label(ui, "截止时间");
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui_kit::text_input(
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
+                        let _ = crate::date_picker::date_input(
                             ui,
-                            Id::unique("tm_task_due_date"),
+                            "tm_task_due_date",
                             &mut form.due_date,
-                            "YYYY-MM-DD",
-                            128.0,
+                            142.0,
+                            &today,
                         );
-                        ui_kit::text_input(
+                        let _ = crate::date_picker::time_input(
                             ui,
-                            Id::unique("tm_task_due_time"),
+                            "tm_task_due_time",
+                            &mut form.due_date,
                             &mut form.due_time,
-                            "HH:MM",
-                            76.0,
+                            100.0,
+                            &today,
                         );
                         for (label, action) in [("今天", 0u8), ("明天", 1u8), ("清除", 2u8)] {
                             if ui_kit::pill_button(
@@ -3526,13 +3804,14 @@ impl MainUi {
 
                     ui_kit::field_label(ui, "备注");
                     ui.add_space(4.0);
-                    ui_kit::text_area(
+                    ui_kit::text_area_limited(
                         ui,
                         Id::unique("tm_task_notes"),
                         &mut form.notes,
                         "备注（可选）",
                         f32::INFINITY,
                         2,
+                        MAX_TASK_NOTES_CHARS,
                     );
 
                     });
@@ -3570,6 +3849,9 @@ impl MainUi {
                     });
                 });
             });
+        if modal.backdrop_response.clicked() {
+            keep = false;
+        }
 
         if let Some((name, color)) = project_create {
             match self.core.create_project(CreateProjectInput {
@@ -3628,7 +3910,7 @@ impl MainUi {
         let mut move_up = false;
         let mut move_down = false;
 
-        egui::Modal::new(Id::unique("tm_project_form"))
+        let modal = egui::Modal::new(Id::unique("tm_project_form"))
             .frame(modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(400.0);
@@ -3640,12 +3922,13 @@ impl MainUi {
                 ui.add_space(12.0);
                 ui_kit::field_label(ui, "项目名称");
                 ui.add_space(4.0);
-                let name_resp = ui_kit::text_input(
+                let name_resp = ui_kit::text_input_limited(
                     ui,
                     Id::unique("tm_project_name"),
                     &mut form.name,
                     "例如：报价项目",
                     f32::INFINITY,
+                    60,
                 );
                 if form.focus_name {
                     name_resp.request_focus();
@@ -3776,6 +4059,9 @@ impl MainUi {
                     });
                 });
             });
+        if modal.backdrop_response.clicked() {
+            keep = false;
+        }
 
         if submit {
             match self.save_project_form(&mut form) {
@@ -3798,9 +4084,8 @@ impl MainUi {
         }
         if delete {
             if let Some(id) = editing_id {
-                self.delete_project(&id);
+                self.project_delete_confirm = Some(id);
             }
-            keep = false;
         }
         if keep {
             self.project_form = Some(form);
@@ -3827,10 +4112,11 @@ impl MainUi {
                 )
             });
             if down {
-                self.search_selected = (self.search_selected + 1).min(results.len() - 1);
+                self.search_selected = (self.search_selected + 1) % results.len();
             }
             if up {
-                self.search_selected = self.search_selected.saturating_sub(1);
+                self.search_selected =
+                    (self.search_selected + results.len() - 1) % results.len();
             }
             if enter {
                 let index = self.search_selected.min(results.len() - 1);
@@ -3868,12 +4154,13 @@ impl MainUi {
                     });
                 });
                 ui.add_space(6.0);
-                let resp = ui_kit::text_input(
+                let resp = ui_kit::text_input_limited(
                     ui,
                     Id::unique("tm_search_input"),
                     &mut query,
                     "搜索标题、内容、客户、备注或项目名…",
                     f32::INFINITY,
+                    MAX_SEARCH_QUERY_CHARS,
                 )
                 .labelled_by(heading_id);
                 if focus {
@@ -4097,16 +4384,19 @@ impl MainUi {
             return;
         };
         let text = toast.text.clone();
-        let (bg, fg) = match toast.tone {
+        let tone = toast.tone;
+        let show_undo = toast.show_undo;
+        let (bg, fg) = match tone {
             ToastTone::Success => (theme::primary(), theme::primary_fg()),
             ToastTone::Error => (theme::danger(), theme::danger_fg()),
             ToastTone::Info => (theme::fg(), theme::surface()),
         };
-        let has_undo = !self.undo_tokens.is_empty();
+        let has_undo = show_undo && !self.undo_tokens.is_empty();
         let mut undo_clicked = false;
         egui::Area::new(Id::unique("tm_toast"))
             .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -24.0))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Tooltip)
+            .interactable(has_undo)
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(bg)
@@ -5262,14 +5552,17 @@ fn draw_task_card(
         return event;
     }
     if event.is_none() {
-        if title_response.clicked() {
-            event = Some(if selection_mode {
-                CardEvent::ToggleSelect
-            } else {
-                CardEvent::Open
+        let clicked = title_response.clicked() || card_response.clicked();
+        if clicked {
+            let (command, shift) = ui.input(|input| {
+                (
+                    input.modifiers.command || input.modifiers.ctrl,
+                    input.modifiers.shift,
+                )
             });
-        } else if card_response.clicked() {
-            event = Some(if selection_mode {
+            event = Some(if shift {
+                CardEvent::RangeSelect
+            } else if selection_mode || command {
                 CardEvent::ToggleSelect
             } else {
                 CardEvent::Open
@@ -7179,6 +7472,13 @@ mod headless_tests {
         harness.key_press(egui::Key::ArrowUp);
         harness.run_steps(1);
         assert_eq!(harness.state().search_selected, 0);
+        // 首尾边界循环选择
+        harness.key_press(egui::Key::ArrowUp);
+        harness.run_steps(1);
+        assert_eq!(harness.state().search_selected, 1);
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(1);
+        assert_eq!(harness.state().search_selected, 0);
         harness.key_press(egui::Key::ArrowDown);
         harness.run_steps(1);
         assert_eq!(harness.state().search_selected, 1);
@@ -7295,6 +7595,507 @@ mod headless_tests {
             "挂起且未设置提醒时不应显示空白稍后提醒卡片"
         );
         assert!(harness.query_by_label("任务内容").is_some());
+    }
+
+    #[test]
+    fn date_picker_selects_date_and_time_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            buttons.first().expect("add button").click();
+        }
+        harness.run_steps(8);
+        {
+            let title = harness.get_by_label("任务名称");
+            title.click();
+        }
+        harness.step();
+        {
+            let title = harness.get_by_label("任务名称");
+            title.type_text("日期选择任务");
+        }
+        harness.run_steps(2);
+        let today = get_today_string(now_local());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "选择日期")
+                .click();
+        }
+        harness.run_steps(3);
+        assert!(
+            harness
+                .query_all_by_role_and_label(Role::Button, "选择分钟 05")
+                .next()
+                .is_none(),
+            "时间选择器不应在未打开时出现"
+        );
+        {
+            harness
+                .get_by_role_and_label(Role::Button, &format!("选择日期 {today}"))
+                .click();
+        }
+        harness.run_steps(3);
+        {
+            let inputs: Vec<_> = harness.get_all_by_role(Role::TextInput).collect();
+            assert!(
+                inputs
+                    .iter()
+                    .any(|input| input.value().as_deref() == Some(today.as_str())),
+                "选择日期后应写回日期输入框"
+            );
+        }
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "选择时间")
+                .click();
+        }
+        harness.run_steps(3);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "选择小时 01")
+                .click();
+        }
+        harness.run_steps(2);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "选择分钟 05")
+                .click();
+        }
+        harness.run_steps(3);
+        {
+            let inputs: Vec<_> = harness.get_all_by_role(Role::TextInput).collect();
+            assert!(
+                inputs
+                    .iter()
+                    .any(|input| input.value().as_deref() == Some("01:05")),
+                "选择小时和分钟后应写回 HH:MM"
+            );
+        }
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            buttons.last().expect("submit").click();
+        }
+        harness.run_steps(4);
+        let tasks = harness.state().core.list_all_tasks().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "日期选择任务");
+        assert_eq!(tasks[0].due_date.as_deref(), Some(today.as_str()));
+        assert_eq!(tasks[0].due_time.as_deref(), Some("01:05"));
+    }
+
+    #[test]
+    fn ctrl_and_shift_click_select_tasks_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let mut ids = Vec::new();
+        for (title, due) in [
+            ("选择任务A", "2099-01-01"),
+            ("选择任务B", "2099-01-02"),
+            ("选择任务C", "2099-01-03"),
+        ] {
+            let task = ui_state
+                .core
+                .create_task(CreateTaskInput {
+                    title: title.to_string(),
+                    due_date: Some(due.to_string()),
+                    ..Default::default()
+                })
+                .unwrap();
+            ids.push(task.id);
+        }
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        {
+            harness
+                .get_by_label("选择任务A")
+                .click_modifiers(ctrl);
+        }
+        harness.run_steps(3);
+        assert!(harness.state().selection_mode);
+        assert!(harness.state().selected.contains(&ids[0]));
+        assert!(harness.state().detail_id.is_none(), "Ctrl+点击不应打开详情");
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        {
+            harness
+                .get_by_label("选择任务C")
+                .click_modifiers(shift);
+        }
+        harness.run_steps(3);
+        for id in &ids {
+            assert!(
+                harness.state().selected.contains(id),
+                "Shift+点击应选中锚点到目标之间的全部任务"
+            );
+        }
+        assert!(harness.state().detail_id.is_none());
+    }
+
+    #[test]
+    fn undo_toast_is_only_attached_to_delete_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui = make_ui(dir.path().to_path_buf());
+        let a = ui
+            .core
+            .create_task(CreateTaskInput {
+                title: "撤销A".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        let b = ui
+            .core
+            .create_task(CreateTaskInput {
+                title: "撤销B".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui.refresh();
+        ui.delete_task(&a.id);
+        {
+            let toast = ui.toast_msg.as_ref().expect("delete toast");
+            assert!(toast.show_undo, "删除 Toast 应绑定撤销按钮");
+            assert!(ui.undo_tokens.len() == 1);
+        }
+        ui.run_action(&b.id, TaskAction::Start);
+        {
+            let toast = ui.toast_msg.as_ref().expect("action toast");
+            assert!(!toast.show_undo, "无关操作 Toast 不应携带撤销按钮");
+            let remaining = toast.until.saturating_duration_since(Instant::now());
+            assert!(
+                remaining <= Duration::from_secs(4),
+                "普通 Toast 应恢复 3 秒时长，剩余 {remaining:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detail_delete_requires_confirmation_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "删除确认任务".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness.get_by_label("删除确认任务").click();
+        }
+        harness.run_steps(3);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "删除")
+                .click();
+        }
+        harness.run_steps(3);
+        assert_eq!(harness.state().core.list_all_tasks().unwrap().len(), 1);
+        assert!(harness.state().batch_delete_confirm.is_some());
+        assert!(harness.query_by_label("删除这个任务？").is_some());
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "删除")
+                .collect();
+            buttons.last().expect("confirm delete").click();
+        }
+        harness.run_steps(4);
+        assert!(harness
+            .state()
+            .core
+            .get_task(&task.id)
+            .unwrap()
+            .is_none());
+        assert!(!harness.state().undo_tokens.is_empty());
+    }
+
+    #[test]
+    fn add_dialog_escape_closes_only_open_dropdown_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            buttons.first().expect("add button").click();
+        }
+        harness.run_steps(8);
+        {
+            harness
+                .get_by_role_and_label(Role::ComboBox, "未关联项目")
+                .click();
+        }
+        harness.run_steps(3);
+        let base_unassigned_buttons = 1; // 侧栏“未关联项目”导航项
+        assert!(
+            harness
+                .query_all_by_role_and_label(Role::Button, "未关联项目")
+                .count()
+                > base_unassigned_buttons,
+            "下拉选项应已展开"
+        );
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(
+            harness.state().add_dialog.is_some(),
+            "下拉展开时按 Esc 应只关闭下拉，不关闭整个弹窗"
+        );
+        assert_eq!(
+            harness
+                .query_all_by_role_and_label(Role::Button, "未关联项目")
+                .count(),
+            base_unassigned_buttons,
+            "Esc 应关闭下拉"
+        );
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.state().add_dialog.is_none());
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+        harness.run_steps(4);
+        assert!(harness.state().add_dialog.is_some());
+        assert_eq!(
+            harness
+                .query_all_by_role_and_label(Role::Button, "未关联项目")
+                .count(),
+            base_unassigned_buttons,
+            "重新打开弹窗时下拉不应自动展开"
+        );
+    }
+
+    #[test]
+    fn archived_project_is_labeled_in_edit_form_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let project = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "归档项目".to_string(),
+                color: Some("#2563eb".to_string()),
+            })
+            .unwrap();
+        let task = ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "归档项目任务".to_string(),
+                project_id: Some(project.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .set_project_archived(&project.id, true)
+            .unwrap();
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness.get_by_label("归档项目任务").click();
+        }
+        harness.run_steps(3);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "编辑")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(
+            harness
+                .query_all_by_role_and_label(Role::ComboBox, "归档项目（已归档）")
+                .next()
+                .is_some(),
+            "编辑表单应把归档项目显示为已归档而不是未关联项目"
+        );
+        {
+            harness
+                .get_by_role_and_label(Role::ComboBox, "归档项目（已归档）")
+                .click();
+        }
+        harness.run_steps(3);
+        assert!(
+            harness
+                .query_all_by_role_and_label(Role::Button, "归档项目（已归档）")
+                .next()
+                .is_some(),
+            "项目下拉选项应包含归档项目"
+        );
+        let _ = task;
+    }
+
+    #[test]
+    fn modal_backdrop_click_closes_add_dialog_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        ui_state.view = TaskView::AllOpen;
+        ui_state.refresh();
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "添加任务")
+                .collect();
+            buttons.first().expect("add button").click();
+        }
+        harness.run_steps(8);
+        assert!(harness.state().add_dialog.is_some());
+        let pos = Pos2::new(12.0, 12.0);
+        harness.hover_at(pos);
+        harness.run_steps(1);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run_steps(1);
+        }
+        harness.run_steps(3);
+        assert!(
+            harness.state().add_dialog.is_none(),
+            "点击遮罩应关闭添加任务弹窗"
+        );
+    }
+
+    #[test]
+    fn export_scope_resets_when_project_filter_is_cleared_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let project = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "导出筛选项目".to_string(),
+                color: Some("#2563eb".to_string()),
+            })
+            .unwrap();
+        ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "项目内导出任务".to_string(),
+                project_id: Some(project.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state
+            .core
+            .create_task(CreateTaskInput {
+                title: "未关联导出任务".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        ui_state.view = TaskView::AllOpen;
+        ui_state.project_filter = Some(project.id.clone());
+        ui_state.refresh();
+        ui_state.export.open();
+        ui_state.export.set_scope_for_test(taskmind_core::csv_export::TaskExportScope::CurrentProject);
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(4);
+        assert_eq!(
+            harness.state().export.current_scope(),
+            taskmind_core::csv_export::TaskExportScope::CurrentProject
+        );
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "关闭")
+                .collect();
+            buttons.last().expect("export close").click();
+        }
+        harness.run_steps(4);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "查看全部")
+                .click();
+        }
+        harness.run_steps(4);
+        assert!(harness.state().project_filter.is_none());
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "导出数据")
+                .click();
+        }
+        harness.run_steps(5);
+        assert_eq!(
+            harness.state().export.current_scope(),
+            taskmind_core::csv_export::TaskExportScope::All,
+            "清除项目筛选后再次打开导出应回退到全部任务"
+        );
+    }
+
+    #[test]
+    fn project_delete_requires_confirmation_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui_state = make_ui(dir.path().to_path_buf());
+        let project = ui_state
+            .core
+            .create_project(CreateProjectInput {
+                name: "待删项目".to_string(),
+                color: Some("#2563eb".to_string()),
+            })
+            .unwrap();
+        ui_state.project_form = Some(new_project_form(Some(&project)));
+        let mut harness = make_harness(ui_state);
+        harness.run_steps(2);
+        {
+            harness
+                .get_by_role_and_label(Role::Button, "删除项目")
+                .click();
+        }
+        harness.run_steps(3);
+        assert!(
+            harness.state().project_delete_confirm.is_some(),
+            "应弹出项目删除确认"
+        );
+        assert!(harness.query_by_label("删除项目？").is_some());
+        assert!(
+            harness
+                .state()
+                .core
+                .list_projects(true)
+                .unwrap()
+                .iter()
+                .any(|item| item.id == project.id),
+            "确认前项目仍应存在"
+        );
+        {
+            let buttons: Vec<_> = harness
+                .get_all_by_role_and_label(Role::Button, "删除项目")
+                .collect();
+            buttons.last().expect("confirm project delete").click();
+        }
+        harness.run_steps(4);
+        assert!(harness
+            .state()
+            .core
+            .list_projects(true)
+            .unwrap()
+            .iter()
+            .all(|item| item.id != project.id));
+        assert!(!harness.state().undo_tokens.is_empty());
     }
 
 }

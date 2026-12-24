@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use taskmind_core::backup::{
-    apply_pending_import, create_pre_migration_backup_if_needed, extract_backup_zip,
-    is_auto_backup_due, local_day_key, prune_backup_files, sqlite_snapshot,
+    apply_pending_import, cleanup_orphan_imports, create_pre_migration_backup_if_needed,
+    extract_backup_zip, is_auto_backup_due, local_day_key, prune_backup_files, sqlite_snapshot,
     validate_backup_database, write_backup_zip,
 };
 use taskmind_core::core::{Core, DeletedTaskSnapshot};
@@ -2450,4 +2450,158 @@ fn ai_failure_diagnostic_saves_images_and_context_without_api_key() {
     assert!(!content.contains("sk-super-secret"), "诊断信息不能包含 API Key");
     let folder = path.parent().unwrap();
     assert!(folder.join("screenshot-1.png").is_file());
+}
+
+
+#[test]
+fn enforces_task_field_length_limits_and_search_query_limit() {
+    let mut ctx = new_ctx();
+    let err = ctx
+        .core
+        .create_task(CreateTaskInput {
+            title: "字".repeat(201),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(err.0.contains("200"), "{}", err.0);
+    let err = ctx
+        .core
+        .create_task(CreateTaskInput {
+            title: "标题".into(),
+            content: Some("字".repeat(20_001)),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(err.0.contains("20000"), "{}", err.0);
+    let err = ctx
+        .core
+        .create_task(CreateTaskInput {
+            title: "标题".into(),
+            client: Some("字".repeat(161)),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(err.0.contains("160"), "{}", err.0);
+    let err = ctx
+        .core
+        .create_task(CreateTaskInput {
+            title: "标题".into(),
+            notes: Some("字".repeat(10_001)),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(err.0.contains("10000"), "{}", err.0);
+
+    let task = ctx.core.create_task(input_with("长度校验任务")).unwrap();
+    let err = ctx
+        .core
+        .update_task(
+            &task.id,
+            UpdateTaskInput {
+                title: Some("字".repeat(201)),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(err.0.contains("200"), "{}", err.0);
+    let err = ctx
+        .core
+        .update_task(
+            &task.id,
+            UpdateTaskInput {
+                notes: Some("字".repeat(10_001)),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(err.0.contains("10000"), "{}", err.0);
+
+    let err = ctx.core.search_tasks(&"字".repeat(101)).unwrap_err();
+    assert!(err.0.contains("100"), "{}", err.0);
+    assert!(ctx.core.search_tasks(&"字".repeat(100)).is_ok());
+}
+
+#[test]
+fn maps_legacy_status_activities_and_unknown_types_safely() {
+    let mut ctx = new_ctx();
+    let task = ctx.core.create_task(input_with("旧活动任务")).unwrap();
+    let now = "2026-12-23T03:18:43.000Z";
+    ctx.core
+        .db
+        .conn
+        .execute(
+            "INSERT INTO task_activities (id, task_id, type, from_value, to_value, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            rusqlite::params![
+                "legacy-status",
+                task.id,
+                "status",
+                Option::<String>::None,
+                "in_progress",
+                now
+            ],
+        )
+        .unwrap();
+    ctx.core
+        .db
+        .conn
+        .execute(
+            "INSERT INTO task_activities (id, task_id, type, from_value, to_value, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            rusqlite::params![
+                "legacy-unknown",
+                task.id,
+                "something_new",
+                Option::<String>::None,
+                Option::<String>::None,
+                now
+            ],
+        )
+        .unwrap();
+    let activities = ctx.core.activities(&task.id).unwrap();
+    let legacy = activities
+        .iter()
+        .find(|activity| activity.id == "legacy-status")
+        .expect("legacy activity");
+    assert_eq!(legacy.kind, TaskActivityType::Started);
+    assert_eq!(
+        taskmind_core::activities::describe_activity(legacy),
+        "开始了任务"
+    );
+    assert!(taskmind_core::activities::is_progress_activity(legacy.kind));
+    let unknown = activities
+        .iter()
+        .find(|activity| activity.id == "legacy-unknown")
+        .expect("unknown activity");
+    assert_eq!(unknown.kind, TaskActivityType::Unknown);
+    assert_eq!(
+        taskmind_core::activities::describe_activity(unknown),
+        "更新了任务"
+    );
+}
+
+#[test]
+fn cleans_orphan_import_staging_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let imports = dir.path().join("imports");
+    let orphan = imports.join("orphan");
+    let active = imports.join("active");
+    fs::create_dir_all(&orphan).unwrap();
+    fs::create_dir_all(&active).unwrap();
+    fs::write(orphan.join("taskmind.db"), b"x").unwrap();
+    fs::write(active.join("taskmind.db"), b"x").unwrap();
+    fs::write(
+        dir.path().join("pending-import.json"),
+        format!(
+            "{{\"sourceDir\":{}}}",
+            serde_json::to_string(&active.to_string_lossy()).unwrap()
+        ),
+    )
+    .unwrap();
+
+    cleanup_orphan_imports(dir.path());
+    assert!(!orphan.exists(), "未被引用的暂存目录应被清理");
+    assert!(active.exists(), "待导入引用的暂存目录必须保留");
+
+    fs::remove_file(dir.path().join("pending-import.json")).unwrap();
+    cleanup_orphan_imports(dir.path());
+    assert!(!active.exists(), "没有待导入标记时所有暂存目录都应清理");
 }

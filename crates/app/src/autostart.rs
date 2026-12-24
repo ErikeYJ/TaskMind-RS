@@ -2,6 +2,9 @@
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg_attr(test, allow(dead_code))]
 const VALUE_NAME: &str = "TaskMind-RS";
+/// 旧 Electron 版通过 app.setLoginItemSettings 写入的 Run 值名（appId）。
+#[cfg_attr(test, allow(dead_code))]
+const LEGACY_VALUE_NAME: &str = "com.taskmind.app";
 
 #[cfg(all(windows, not(test)))]
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
@@ -17,14 +20,20 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
             .map_err(|e| format!("写入开机自启失败：{e}"))?;
         key.set_value(VALUE_NAME, &command)
             .map_err(|e| format!("写入开机自启失败：{e}"))?;
+        // 迁移旧版共享设置：移除旧 Electron 的 Run 项，避免开机启动旧程序或重复启动。
+        let _ = key.delete_value(LEGACY_VALUE_NAME);
     } else {
-        let key = hkcu
-            .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
-            .map_err(|e| format!("打开自启注册表失败：{e}"))?;
-        match key.delete_value(VALUE_NAME) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("取消开机自启失败：{error}")),
+        let key = match hkcu.open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE) {
+            Ok(key) => key,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("打开自启注册表失败：{error}")),
+        };
+        for name in [VALUE_NAME, LEGACY_VALUE_NAME] {
+            match key.delete_value(name) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("取消开机自启失败：{error}")),
+            }
         }
     }
     Ok(())

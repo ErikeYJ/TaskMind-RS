@@ -1,4 +1,7 @@
-use crate::constants::AI_MAX_TASKS;
+use crate::constants::{
+    AI_MAX_TASKS, MAX_TASK_CLIENT_CHARS, MAX_TASK_CONTENT_CHARS, MAX_TASK_NOTES_CHARS,
+    MAX_TASK_TITLE_CHARS,
+};
 use crate::date::{is_valid_date_string, is_valid_time_string, now_local, parse_natural_date};
 use crate::models::AiTaskExtraction;
 use regex::Regex;
@@ -111,17 +114,17 @@ pub fn normalize_ai_task_extraction(raw: &Value) -> Option<AiTaskExtraction> {
     let content = string_field(record, "content").trim().to_string();
     let notes = string_field(record, "notes").trim().to_string();
     let client = nullable_string_field(record, "client")
-        .map(|v| v.trim().to_string())
+        .map(|v| truncate_chars(v.trim(), MAX_TASK_CLIENT_CHARS))
         .filter(|v| !v.is_empty());
     let confidence = number_field(record, "confidence").map(|v| v.clamp(0.0, 1.0));
 
     Some(AiTaskExtraction {
-        title: truncate_chars(&title, 200),
-        content: truncate_chars(&content, 20_000),
+        title: truncate_chars(&title, MAX_TASK_TITLE_CHARS),
+        content: truncate_chars(&content, MAX_TASK_CONTENT_CHARS),
         client,
         due_date,
         due_time,
-        notes: truncate_chars(&notes, 10_000),
+        notes: truncate_chars(&notes, MAX_TASK_NOTES_CHARS),
         confidence,
     })
 }

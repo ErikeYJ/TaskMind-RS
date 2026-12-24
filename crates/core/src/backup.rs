@@ -470,3 +470,33 @@ pub fn apply_pending_import(data_dir: &Path) -> PendingImportResult {
         }
     }
 }
+
+/// 清理 `imports/` 下没有被 `pending-import.json` 引用的孤儿暂存目录。
+/// 用于应用启动时回收“停在导入确认后用任务管理器强杀”等场景遗留的暂存数据。
+pub fn cleanup_orphan_imports(data_dir: &Path) {
+    let imports_root = data_dir.join("imports");
+    let Ok(entries) = fs::read_dir(&imports_root) else {
+        return;
+    };
+    let active = fs::read_to_string(data_dir.join("pending-import.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|marker| {
+            marker
+                .get("sourceDir")
+                .and_then(|value| value.as_str())
+                .map(PathBuf::from)
+        })
+        .and_then(|source| fs::canonicalize(source).ok());
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let absolute = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if active.as_ref().is_some_and(|active| active == &absolute) {
+            continue;
+        }
+        let _ = fs::remove_dir_all(&path);
+    }
+}
